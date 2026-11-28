@@ -7,9 +7,10 @@ export default {
   targets: [
     {
       engine: web(),
+      // 開発サーバー（3000 番）と分けた E2E 専用のポートで起動する。既に何かが応答していれば、それを使わずに失敗する（reuseExisting なし）。
       app: {
-        url: 'http://localhost:3000',
-        command: { executable: 'npm', args: ['run', 'preview'], reuseExisting: true },
+        url: 'http://localhost:4173',
+        command: { executable: 'npm', args: ['run', 'preview', '--', '--port', '4173'] },
       },
     },
   ],

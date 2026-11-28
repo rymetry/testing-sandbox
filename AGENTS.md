@@ -8,7 +8,7 @@
 - Typecheck: `npm run typecheck`（`src/`・`worker/`・`tests/` を型チェック）
 - Build: `npm run build`（クライアントと Worker を `dist/` にビルド）
 - Tests: `npm test`（Vitest、`tests/unit/`・`tests/integration/`）。カバレッジ（Unit のみ）の表も出すときは `npm run test:coverage`
-- E2E tests: `npm run test:e2e`（ビルドして `npm run preview` を 3000 番で起動し、`tests/e2e/` を Chromium で実行。3000 番で既にサーバーが動いていれば、ビルドではなくそれに対して実行する）
+- E2E tests: `npm run test:e2e`（ビルドして `npm run preview` を E2E 専用の 4173 番で起動し、`tests/e2e/` を Chromium で実行。4173 番で既に何かが応答していれば、それを使わずに失敗する）
 - Policy tests: `node --test scripts/dependabot-policy.test.mjs`
 - UI contract tests: `node --test scripts/ui-contract.test.mjs`
 - Hook self-test: `bash .agents/hooks/self-test.sh`
