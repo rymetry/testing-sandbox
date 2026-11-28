@@ -943,6 +943,79 @@ test('rejects an e2e update whose top-level @e2e-dev/core is held only by the pe
   assert.throws(() => checkDependencies(fixture), { message: '対象ツールの依存グラフ・許可範囲外の変更: node_modules/@e2e-dev/core' });
 });
 
+test('rejects an entry nested under the updated tool that its dependency graph does not reach', () => {
+  const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  fixture.nextLock.packages['node_modules/wrangler/node_modules/stray'] = packageEntry('stray', '1.0.0');
+  assert.throws(() => checkDependencies(fixture), {
+    message: '対象ツールの依存グラフ・許可範囲外の変更: node_modules/wrangler/node_modules/stray',
+  });
+  fixture.nextLock.packages['node_modules/wrangler'].dependencies = { stray: '1.0.0' };
+  assert.deepEqual(checkDependencies(fixture), [{ name: 'wrangler', from: '4.162.0', to: '4.167.0' }]);
+});
+
+// 許可の一覧を判定のコードから読むと誤りを検出できないので、README と .github/dependabot.yml から読む。
+const repoFile = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+function readmeNames(pattern) {
+  const match = pattern.exec(repoFile('README.md'));
+  assert.ok(match, `README.md に ${pattern} の記述が見つかりません`);
+  return [...match[1].matchAll(/`([^`]+)`/g)].map(([, name]) => name);
+}
+const readmeAllowlist = () => readmeNames(/^対象は(.+?)の、完全固定した/m);
+const readmeZeroMajor = () => readmeNames(/、((?:`[^`]+`(?: と )?)+) だけは 0\.x の中で/);
+// YAML パーサーを足さないため、npm の groups をこのファイルのインデントに沿って読む。
+function dependabotNpmGroups() {
+  const groups = [];
+  for (const line of repoFile('.github/dependabot.yml').split('- package-ecosystem: npm')[1].split('\n')) {
+    const pattern = /^ {10}- "([^"]+)"$/.exec(line);
+    if (/^ {6}[\w-]+:$/.test(line)) groups.push([]);
+    else if (pattern) groups.at(-1).push(pattern[1]);
+  }
+  return groups;
+}
+const unlistedRejected = '許可した開発依存1件のみが対象です';
+
+test('allows a single update for exactly the devDependencies that README lists as automerge targets', () => {
+  const allowlisted = readmeAllowlist();
+  const devDependencies = Object.keys(JSON.parse(repoFile('package.json')).devDependencies);
+  const unlisted = devDependencies.filter((name) => !allowlisted.includes(name));
+  assert.deepEqual(devDependencies.filter((name) => allowlisted.includes(name)).sort(), [...allowlisted].sort());
+  assert.ok(allowlisted.length > 0 && unlisted.length > 0);
+  for (const name of devDependencies) {
+    const versions = { name, from: '1.2.3', to: '1.2.4' };
+    if (allowlisted.includes(name)) assert.deepEqual(checkDependencies(updateFixture(versions)), [versions], name);
+    else assert.throws(() => checkDependencies(updateFixture(versions)), { message: unlistedRejected }, name);
+  }
+});
+
+test('allows two updates in one PR only for the update groups defined in .github/dependabot.yml', () => {
+  const allowlisted = readmeAllowlist();
+  const groups = dependabotNpmGroups();
+  const pairs = allowlisted.flatMap((first, index) => allowlisted.slice(index + 1).map((second) => [first, second]));
+  const isGroup = ([first, second]) => groups.some((group) => group.includes(first) && group.includes(second));
+  assert.ok(pairs.some(isGroup) && pairs.some((pair) => !isGroup(pair)), `pairs: ${pairs.length}`);
+  for (const pair of pairs) {
+    const [first, second] = pair;
+    const fixture = addUpdate(updateFixture({ name: first, from: '1.2.3', to: '1.2.4' }), { name: second, from: '1.2.3', to: '1.2.4' });
+    if (isGroup(pair)) assert.deepEqual(changedNames(fixture).sort(), [first, second].sort(), pair.join(' + '));
+    else assert.throws(() => checkDependencies(fixture), { message: '同時に上げられるのは定義した組の中だけです' }, pair.join(' + '));
+  }
+});
+
+test('allows a 0.x minor update only for the packages README exempts and rejects it for every other allowlisted dependency', () => {
+  const allowlisted = readmeAllowlist();
+  const zeroMajorAllowed = readmeZeroMajor();
+  const others = allowlisted.filter((name) => !zeroMajorAllowed.includes(name));
+  assert.ok(zeroMajorAllowed.length > 0 && others.length > 0);
+  assert.ok(zeroMajorAllowed.every((name) => allowlisted.includes(name)));
+  for (const name of zeroMajorAllowed) {
+    const versions = { name, from: '0.4.0', to: '0.5.0' };
+    assert.deepEqual(checkDependencies(updateFixture(versions)), [versions], name);
+  }
+  for (const name of others) {
+    assert.throws(() => checkDependencies(updateFixture({ name, from: '0.4.0', to: '0.5.0' })), { message: versionRejected }, name);
+  }
+});
+
 // 変更後のロックから名前と版でエントリーを引き（ネストしたパスも含む）、そのまま公開メタデータとして返す。
 function mockNpmFromLock(lock, fetched = []) {
   return async (url) => {
