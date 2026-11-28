@@ -14,7 +14,8 @@ const graphTools = new Set([
   'e2e',
   '@e2e-dev/web',
 ]);
-// 互いを peer で要求し合うため、1 本の PR で同時に上げてよい組。
+// peer でつながるため、1 本の PR で同時に上げてよい組。vitest の組は互いを完全一致の peer で要求し、
+// e2e の組は @e2e-dev/web が、e2e が完全一致で入れる @e2e-dev/core を範囲指定の peer で要求する。
 // Dependabot が組ごとに 1 本の PR を作るよう、同じ組を .github/dependabot.yml の groups にも定義している。
 const updateGroups = [
   ['vitest', '@vitest/coverage-v8'],

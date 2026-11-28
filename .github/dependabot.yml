@@ -9,8 +9,9 @@ updates:
       actions:
         patterns:
           - "*"
-  # 自動マージ対象の開発依存は 1 PR = 1 直接依存か、互いを peer で要求する vitest / e2e の組 1 つに保つ
-  # React 系も固定 peer 依存のためグループ化するが、こちらは手動レビュー
+  # 自動マージ対象の開発依存は 1 PR = 1 直接依存か、peer でつながる vitest / e2e の組 1 つに保つ
+  # （vitest は互いを完全一致の peer で、@e2e-dev/web は e2e が入れる @e2e-dev/core を範囲指定の peer で要求する）
+  # React 系も peer 依存でつながるためグループ化するが、こちらは手動レビュー
   - package-ecosystem: npm
     directory: /
     schedule:
