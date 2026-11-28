@@ -51,6 +51,10 @@ for (const [name, mutate, message] of [
   ['missing association', (f) => { f.run.pull_requests = []; }, runRejected],
   ['ambiguous association', (f) => { f.run.pull_requests.push({ number: 8 }); }, runRejected],
   ['wrong associated PR', (f) => { f.run.pull_requests[0].number = 77; }, runRejected],
+  // sha の形式だけで止まるよう、同じ値を PR とコミットにも入れる。
+  ...[['one character short', 'b'.repeat(39)], ['one character long', 'b'.repeat(41)], ['uppercase', 'B'.repeat(40)]]
+    .map(([label, head]) => [`run head sha ${label}`, (f) => { f.run.head_sha = head; f.pr.head.sha = head; f.commit.sha = head; }, runRejected]),
+  ['base sha one character short', (f) => { f.base = 'a'.repeat(39); f.pr.base.sha = f.base; f.commit.parents[0].sha = f.base; }, baseRejected],
   ['fork', (f) => { f.pr.head.repo.full_name = 'someone/fork'; }, prRejected],
   ['PR by another login', (f) => { f.pr.user = { ...f.pr.user, login: 'someone' }; }, prRejected],
   ['PR by a non-Bot user type', (f) => { f.pr.user = { ...f.pr.user, type: 'User' }; }, prRejected],
@@ -120,9 +124,46 @@ for (const [name, versions, message] of [
   ['range', { to: '^8.3.6' }, versionRejected],
   ['0.x minor', { from: '0.1.0', to: '0.2.0' }, versionRejected],
   ['unlisted dependency', { name: 'eslint', from: '9.0.1', to: '9.0.2' }, '許可した開発依存1件のみが対象です'],
+  ['ten-digit major', { from: '1234567890.0.0', to: '1234567890.0.1' }, versionRejected],
+  ['ten-digit minor', { from: '8.1234567890.0', to: '8.1234567890.1' }, versionRejected],
+  ['ten-digit patch', { from: '8.3.1234567890', to: '8.3.1234567891' }, versionRejected],
+  ['leading zero in major', { from: '08.3.5', to: '08.3.6' }, versionRejected],
+  ['leading zero in minor', { from: '8.03.5', to: '8.03.6' }, versionRejected],
+  ['leading zero in patch', { from: '8.3.05', to: '8.3.06' }, versionRejected],
+  // 文字列として比べると上がって見える下げ。
+  ['minor downgrade from two digits', { from: '8.10.0', to: '8.9.0' }, versionRejected],
+  ['patch downgrade from two digits', { from: '8.3.10', to: '8.3.9' }, versionRejected],
 ]) {
   test(`rejects ${name}`, () => assert.throws(() => checkDependencies(updateFixture(versions)), { message }));
 }
+test('allows nine-digit version parts and compares minor and patch as numbers', () => {
+  for (const versions of [
+    { name: 'vite', from: '123456789.0.0', to: '123456789.0.1' },
+    { name: 'vite', from: '8.123456789.0', to: '8.123456789.1' },
+    { name: 'vite', from: '8.3.123456788', to: '8.3.123456789' },
+    { name: 'vite', from: '8.9.0', to: '8.10.0' },
+    { name: 'vite', from: '8.3.9', to: '8.3.10' },
+  ]) {
+    assert.deepEqual(checkDependencies(updateFixture(versions)), [versions], `${versions.from} -> ${versions.to}`);
+  }
+});
+test('accepts only package.json and package-lock.json, each modified with a positive integer change count', () => {
+  const withFile = (fields) => {
+    const fixture = updateFixture();
+    Object.assign(fixture.files[1], fields);
+    return fixture;
+  };
+  assert.deepEqual(changedNames(withFile({ changes: 1 })), ['vite']);
+  for (const [label, fields] of Object.entries({
+    'no changed lines': { changes: 0 },
+    'fractional change count': { changes: 1.5 },
+    'string change count': { changes: '2' },
+    'another file instead of the lockfile': { filename: 'README.md' },
+    'package.json twice': { filename: 'package.json' },
+  })) {
+    assert.throws(() => checkDependencies(withFile(fields)), { message: '変更対象は package.json と package-lock.json のみです' }, label);
+  }
+});
 for (const [name, mutate] of Object.entries({
   'extra file': (f) => { f.files.push({ filename: '.github/workflows/deploy.yml', status: 'modified', changes: 1 }); },
   'rename': (f) => { f.files[0].status = 'renamed'; },
@@ -236,16 +277,35 @@ test('does not traverse into a hoisted direct dependency that the updated tool r
   assert.throws(() => checkDependencies(fixture), /許可範囲外.*node_modules\/wrangler/);
 });
 
-test('treats root dependencies, not only devDependencies, as separately pinned direct dependencies', () => {
-  const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
-  for (const lock of [fixture.previousLock, fixture.nextLock]) {
-    lock.packages[''].dependencies = { 'shared-runtime': '1.0.0' };
-    lock.packages['node_modules/wrangler'].dependencies = { 'shared-runtime': '^1.0.0' };
-    lock.packages['node_modules/shared-runtime'] = packageEntry('shared-runtime', '1.0.0');
+test('treats root dependencies, optionalDependencies, and peerDependencies, not only devDependencies, as separately pinned direct dependencies', () => {
+  for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+    for (const lock of [fixture.previousLock, fixture.nextLock]) {
+      lock.packages[''][field] = { 'shared-runtime': '1.0.0' };
+      lock.packages['node_modules/wrangler'].dependencies = { 'shared-runtime': '^1.0.0' };
+      lock.packages['node_modules/shared-runtime'] = packageEntry('shared-runtime', '1.0.0', {
+        dependencies: { 'runtime-helper': '^1.0.0' },
+        optionalDependencies: { 'runtime-binary': '1.0.0' },
+      });
+      lock.packages['node_modules/runtime-helper'] = packageEntry('runtime-helper', '1.0.0');
+      lock.packages['node_modules/runtime-binary'] = packageEntry('runtime-binary', '1.0.0');
+    }
+    assert.deepEqual(checkDependencies(fixture), [{ name: 'wrangler', from: '4.162.0', to: '4.167.0' }], field);
+    // 更新前・更新後のどちらの到達範囲も、別の直接依存の中へは辿らない。
+    for (const [label, path, mutate] of [
+      ['update in place', 'node_modules/shared-runtime', (packages) => {
+        packages['node_modules/shared-runtime'] = { ...packages['node_modules/shared-runtime'], ...packageEntry('shared-runtime', '1.1.0') };
+      }],
+      ['nest a newer dependency under it', 'node_modules/shared-runtime/node_modules/runtime-helper', (packages) => {
+        packages['node_modules/shared-runtime/node_modules/runtime-helper'] = packageEntry('runtime-helper', '1.1.0');
+      }],
+      ['delete its optional dependency', 'node_modules/runtime-binary', (packages) => { delete packages['node_modules/runtime-binary']; }],
+    ]) {
+      const tampered = structuredClone(fixture);
+      mutate(tampered.nextLock.packages);
+      assert.throws(() => checkDependencies(tampered), { message: `対象ツールの依存グラフ・許可範囲外の変更: ${path}` }, `${field}: ${label}`);
+    }
   }
-  assert.deepEqual(checkDependencies(fixture), [{ name: 'wrangler', from: '4.162.0', to: '4.167.0' }]);
-  fixture.nextLock.packages['node_modules/shared-runtime'] = packageEntry('shared-runtime', '1.1.0');
-  assert.throws(() => checkDependencies(fixture), /許可範囲外.*node_modules\/shared-runtime/);
 });
 
 test('allows pre-existing allowlisted install scripts (workerd, esbuild, fsevents) and rejects new or unlisted scripts', () => {
@@ -291,6 +351,20 @@ test('allows pre-existing allowlisted install scripts (workerd, esbuild, fsevent
   newlyAdded.nextLock.packages['node_modules/wrangler'].dependencies = { esbuild: '0.28.3' };
   newlyAdded.nextLock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.3', { hasInstallScript: true });
   assert.throws(() => checkDependencies(newlyAdded), /インストールスクリプト/);
+});
+
+test('counts an install script as pre-existing only when the base lock already had it at that path', () => {
+  const updatedInPlace = (scriptBefore) => {
+    const fixture = updateFixture({ name: 'wrangler', from: '4.155.0', to: '4.162.0' });
+    fixture.previousLock.packages['node_modules/wrangler'].dependencies = { esbuild: '0.28.2' };
+    fixture.previousLock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.2', scriptBefore ? { hasInstallScript: true } : {});
+    fixture.nextLock.packages['node_modules/wrangler'].dependencies = { esbuild: '0.28.3' };
+    fixture.nextLock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.3', { hasInstallScript: true });
+    return fixture;
+  };
+  assert.deepEqual(changedNames(updatedInPlace(true)), ['wrangler']);
+  assert.throws(() => checkDependencies(updatedInPlace(false)),
+    { message: 'npmレジストリ外・不明なパッケージまたは新規のインストールスクリプト: node_modules/esbuild' });
 });
 
 test('enforces the 200 changed lockfile entries boundary (allows >40 and 200, rejects 201)', () => {
@@ -346,6 +420,78 @@ test('rejects a reachable entry with an external tarball or malformed integrity'
   assert.throws(() => checkDependencies(fixture), /レジストリ外/);
   fixture.nextLock.packages['node_modules/rolldown'] = packageEntry('rolldown', '1.2.16', { integrity: 'sha512-YQ==' });
   assert.throws(() => checkDependencies(fixture), /レジストリ外/);
+});
+
+// wrangler の更新で、wrangler が name を spec で要求するようにし、変更後のロックにだけ entry を置く。
+function withAddedDependency(name, spec, entry) {
+  const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  fixture.nextLock.packages['node_modules/wrangler'].dependencies = { [name]: spec };
+  if (entry) fixture.nextLock.packages[`node_modules/${name}`] = entry;
+  return fixture;
+}
+
+test('resolves a dependency only when its name is in npm form', () => {
+  for (const name of ['a', '0-x.y_z', '@scope-1/a.b_c-d']) {
+    assert.deepEqual(changedNames(withAddedDependency(name, '^1.0.0', packageEntry(name, '1.0.0'))), ['wrangler'], name);
+  }
+  // 同じ名前のパスにエントリーがあっても、npm の名前の形でなければ解決しない。
+  for (const name of ['../evil', 'a/../../evil', '@../evil', 'Upper', '.hidden', '_private']) {
+    assert.throws(() => checkDependencies(withAddedDependency(name, '^1.0.0', packageEntry(name, '1.0.0'))),
+      { message: `ロックの必須依存が見つかりません: node_modules/wrangler -> ${name}` }, name);
+  }
+});
+
+test('rejects a reachable entry whose version or integrity is not in npm form', () => {
+  const digest = integrity('helper').slice('sha512-'.length, -'=='.length);
+  const helper = (fields) => withAddedDependency('helper', '^1.0.0', packageEntry('helper', '1.2.3', { integrity: integrity('helper'), ...fields }));
+  assert.equal(digest.length, 86);
+  assert.deepEqual(changedNames(helper({})), ['wrangler']);
+  for (const [label, fields] of Object.entries({
+    'two-part version': { version: '1.2' },
+    'version with build metadata': { version: '1.2.3+build' },
+    'version with a path after it': { version: '1.2.3/../../evil' },
+    'version wrapped in an array': { version: ['1.2.3'] },
+    'integrity one character short': { integrity: `sha512-${digest.slice(1)}==` },
+    'integrity one character long': { integrity: `sha512-${digest}A==` },
+    'integrity with a prefix': { integrity: `x${integrity('helper')}` },
+    'integrity with a suffix': { integrity: `${integrity('helper')}x` },
+    'sha256 integrity of the same length': { integrity: `sha256-${digest}==` },
+    'integrity without padding': { integrity: `sha512-${digest}` },
+    'integrity wrapped in an array': { integrity: [integrity('helper')] },
+  })) {
+    const fixture = helper(fields);
+    // resolved は版に合わせ、版や integrity の形だけで拒否されるようにする。
+    fixture.nextLock.packages['node_modules/helper'].resolved = `https://registry.npmjs.org/helper/-/helper-${fixture.nextLock.packages['node_modules/helper'].version}.tgz`;
+    assert.throws(() => checkDependencies(fixture),
+      { message: 'npmレジストリ外・不明なパッケージまたは新規のインストールスクリプト: node_modules/helper' }, label);
+  }
+});
+
+// 実際のロックにも "=0.156.0" の形の固定ピンがある（rolldown → @oxc-project/types）。
+test('normalizes =, v, and surrounding spaces in an exact pin before comparing it with the resolved version', () => {
+  for (const [pin, exact] of [
+    ['=1.2.3', '1.2.3'], ['= 1.2.3', '1.2.3'], ['v1.2.3', '1.2.3'], ['=v1.2.3', '1.2.3'], [' 1.2.3 ', '1.2.3'],
+    // 先頭以外の v は消さない。
+    ['1.2.3-dev.1', '1.2.3-dev.1'],
+  ]) {
+    assert.deepEqual(changedNames(withAddedDependency('pinned-helper', pin, packageEntry('pinned-helper', exact))), ['wrangler'], pin);
+    assert.throws(() => checkDependencies(withAddedDependency('pinned-helper', pin, packageEntry('pinned-helper', '1.2.4'))),
+      { message: `ロックの固定依存が一致しません: node_modules/wrangler -> pinned-helper@${exact} (解決: 1.2.4)` }, pin);
+  }
+  // 文字列でない指定は固定ピンとして扱わず、必須依存として有無を確かめる。
+  assert.throws(() => checkDependencies(withAddedDependency('pinned-helper', 1)),
+    { message: 'ロックの必須依存が見つかりません: node_modules/wrangler -> pinned-helper' });
+});
+
+test('takes the optionalDependencies spec over dependencies for the same name when checking an exact pin', () => {
+  const declaredTwice = (dependency, optional) => {
+    const fixture = withAddedDependency('helper', dependency, packageEntry('helper', '1.1.0'));
+    fixture.nextLock.packages['node_modules/wrangler'].optionalDependencies = { helper: optional };
+    return fixture;
+  };
+  assert.deepEqual(changedNames(declaredTwice('1.0.0', '^1.0.0')), ['wrangler']);
+  assert.throws(() => checkDependencies(declaredTwice('^1.0.0', '1.0.0')),
+    { message: 'ロックの固定依存が一致しません: node_modules/wrangler -> helper@1.0.0 (解決: 1.1.0)' });
 });
 
 function mockNpm(fixture) {
@@ -478,6 +624,22 @@ test('validates exact prerelease pins against the nearest nested package, not th
   assert.deepEqual(changedNames(fixture), ['wrangler']);
   fixture.nextLock.packages['node_modules/wrangler/node_modules/miniflare'] = packageEntry('miniflare', '5.0.0-beta.3');
   assert.throws(() => checkDependencies(fixture), /固定依存が一致しません.*miniflare/);
+});
+
+test('resolves a deeply nested dependency through each ancestor in turn before the hoisted package', () => {
+  const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  for (const lock of [fixture.previousLock, fixture.nextLock]) lock.packages['node_modules/z'] = packageEntry('z', '2.0.0');
+  const packages = fixture.nextLock.packages;
+  packages['node_modules/wrangler'].dependencies = { x: '1.0.0' };
+  packages['node_modules/wrangler/node_modules/x'] = packageEntry('x', '1.0.0', { dependencies: { y: '1.0.0' } });
+  packages['node_modules/wrangler/node_modules/x/node_modules/y'] = packageEntry('y', '1.0.0', { dependencies: { z: '3.0.0' } });
+  // y の要求する z は、y の直下ではなく、親の x の直下にある。
+  packages['node_modules/wrangler/node_modules/x/node_modules/z'] = packageEntry('z', '3.0.0');
+  assert.deepEqual(changedNames(fixture), ['wrangler']);
+  packages['node_modules/wrangler/node_modules/x/node_modules/z'] = packageEntry('z', '3.0.1');
+  assert.throws(() => checkDependencies(fixture), {
+    message: 'ロックの固定依存が一致しません: node_modules/wrangler/node_modules/x/node_modules/y -> z@3.0.0 (解決: 3.0.1)',
+  });
 });
 
 test('rejects mutating or deleting a shared hoisted dependency pinned or required by a sibling direct dependency', () => {
@@ -1044,6 +1206,34 @@ test('checks npm registry metadata for every changed entry of both group members
   ]);
 });
 
+test('checks every lock entry that shares a name and version against the npm metadata fetched once for them', async () => {
+  // 最上位の shared@1.0.0 とは別に、first と second の下にそれぞれ shared@2.0.0 が入る。
+  const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  const packages = fixture.nextLock.packages;
+  packages['node_modules/wrangler'].dependencies = { first: '1.0.0', second: '1.0.0', shared: '^1.0.0' };
+  packages['node_modules/shared'] = packageEntry('shared', '1.0.0');
+  for (const parent of ['first', 'second']) {
+    packages[`node_modules/${parent}`] = packageEntry(parent, '1.0.0', { dependencies: { shared: '2.0.0' } });
+    packages[`node_modules/${parent}/node_modules/shared`] = packageEntry('shared', '2.0.0');
+  }
+  // 公開メタデータは細工する前のロックから作る。
+  const fetched = [];
+  const npm = mockNpmFromLock(structuredClone(fixture.nextLock), fetched);
+  await checkRegistry({ ...fixture, changes: checkDependencies(fixture) }, npm);
+  assert.deepEqual(fetched.sort(), ['first@1.0.0', 'second@1.0.0', 'shared@1.0.0', 'shared@2.0.0', 'wrangler@4.167.0']);
+
+  for (const [label, path, mutate] of [
+    ['integrity of the second entry', 'node_modules/second/node_modules/shared', (entry) => { entry.integrity = integrity('forged'); }],
+    ['integrity of the first entry', 'node_modules/first/node_modules/shared', (entry) => { entry.integrity = integrity('forged'); }],
+    ['forged dependency of the second entry', 'node_modules/second/node_modules/shared', (entry) => { entry.peerDependencies = { forged: '1.0.0' }; }],
+  ]) {
+    const tampered = structuredClone(fixture);
+    mutate(tampered.nextLock.packages[path]);
+    await assert.rejects(() => checkRegistry({ ...tampered, changes: checkDependencies(tampered) }, npm),
+      { message: 'ロックと公開npmメタデータが一致しません: shared@2.0.0' }, label);
+  }
+});
+
 // リーフとグラフツールの内訳も、判定のコードではなく README の Dependabot の章の箇条書きから読む。
 const readmeLeafPackages = () => readmeNames(/^- \*\*単一リーフパッケージ（(.+?)）:\*\*/m);
 const readmeGraphTools = () => readmeNames(/^- \*\*ビルドツール・コンパイラ・テストツール（(.+?)）:\*\*/m);
@@ -1141,6 +1331,31 @@ test('rejects a README leaf package update whose new lock entry has another vers
       const fixture = updateFixture(versions);
       mutate(fixture.nextLock.packages[key], fixture.previousLock.packages[key]);
       assert.throws(() => checkDependencies(fixture), { message: '新しいnpmロックエントリーを確認できません' }, `${name}: ${label}`);
+    }
+  }
+});
+
+// リーフはグラフの検査も npm の照合も通らないので、ほかのエントリーやルート・メタデータの改変はロックの完全一致の検査でしか止まらない。
+test('rejects a README leaf package update that also changes another lock entry, the root entry, or the lockfile metadata', () => {
+  const leaves = readmeLeafPackages();
+  assert.ok(leaves.length > 0);
+  for (const name of leaves) {
+    const versions = { name, from: '1.2.3', to: '1.2.4' };
+    const withVite = () => {
+      const fixture = updateFixture(versions);
+      for (const lock of [fixture.previousLock, fixture.nextLock]) lock.packages['node_modules/vite'] = packageEntry('vite', '8.3.5');
+      return fixture;
+    };
+    assert.deepEqual(checkDependencies(withVite()), [versions], name);
+    for (const [label, mutate] of Object.entries({
+      'another entry resolved outside npm': (lock) => { lock.packages['node_modules/vite'].resolved = 'https://attacker.example/vite-8.3.5.tgz'; },
+      'added entry with an install script': (lock) => { lock.packages['node_modules/evil'] = packageEntry('evil', '1.0.0', { hasInstallScript: true }); },
+      'extra root devDependency': (lock) => { lock.packages[''].devDependencies.evil = '1.0.0'; },
+      'older lockfileVersion': (lock) => { lock.lockfileVersion = 1; },
+    })) {
+      const fixture = withVite();
+      mutate(fixture.nextLock);
+      assert.throws(() => checkDependencies(fixture), { message: `${name} のロックに対象外の変更があります` }, `${name}: ${label}`);
     }
   }
 });
