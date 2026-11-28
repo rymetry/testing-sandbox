@@ -84,9 +84,13 @@ export function AuthProvider({ children }: { children: ReactNode }): JSX.Element
     [refreshAuth],
   );
 
+  // 失敗したら reject し、サインイン済みの表示はそのまま残す（サーバー側でサインアウトできたか分からないため）。
   const logout = useCallback(async (): Promise<void> => {
     invalidateAuth();
-    await api.logout();
+    const result = await api.logout();
+    if (result.status !== 204) {
+      throw new Error(`POST /api/logout failed with status ${result.status}`);
+    }
     clearAuth();
   }, [clearAuth]);
 
