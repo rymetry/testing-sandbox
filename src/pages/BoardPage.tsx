@@ -87,23 +87,22 @@ export function BoardPage(): JSX.Element | null {
       titleInputRef.current?.focus();
       return;
     }
+    const form = event.currentTarget;
     addingRef.current = true;
     setAdding(true);
-    try {
-      const result = await api.board.addCard(title, newColumn).catch(() => null);
-      if (result?.status === 201 && result.data) {
-        const added = result.data;
-        setCards((prev) => [...prev, added]);
-        setNewTitle('');
-        setError(null);
-      } else {
-        setError('Could not add the card');
-      }
-    } finally {
-      addingRef.current = false;
-      setAdding(false);
+    const result = await api.board.addCard(title, newColumn).catch(() => null);
+    addingRef.current = false;
+    setAdding(false);
+    if (result?.status === 201 && result.data) {
+      const added = result.data;
+      setCards((prev) => [...prev, added]);
+      setNewTitle('');
+      setError(null);
+    } else {
+      setError('Could not add the card');
     }
-    titleInputRef.current?.focus();
+    // 通信中にフォーカスをフォームの外へ移していたら奪わない。
+    if (form.contains(document.activeElement) || document.activeElement === document.body) titleInputRef.current?.focus();
   };
 
   return (

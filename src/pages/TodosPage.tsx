@@ -53,6 +53,7 @@ export function TodosPage(): JSX.Element | null {
       return;
     }
 
+    const form = event.currentTarget;
     // 連続入力で 2 件のタイトルが混ざらないよう即時クリアする。
     setNewTitle('');
     const result = await api.todos.add(title).catch(() => null);
@@ -66,7 +67,8 @@ export function TodosPage(): JSX.Element | null {
       setNewTitle((current) => (current.trim() ? current : title));
       setError('Could not add the todo');
     }
-    inputRef.current?.focus();
+    // 通信中にフォーカスをフォームの外へ移していたら奪わない。
+    if (form.contains(document.activeElement) || document.activeElement === document.body) inputRef.current?.focus();
   }
 
   async function handleToggle(checkbox: HTMLInputElement, id: number, done: boolean): Promise<void> {
