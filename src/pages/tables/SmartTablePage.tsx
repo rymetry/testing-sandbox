@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type JSX, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { api } from '../../api';
 import type { Contact, ContactInput } from '../../types';
 import { PageLayout } from '../../ui/PageLayout';
@@ -245,12 +246,14 @@ export function SmartTablePage(): JSX.Element | null {
       email: draft.email.trim(),
       age: Number(ageText),
     };
+    const focused = document.activeElement;
     savingRef.current = true;
     setSaving(true);
     const request = target.mode === 'new' ? api.contacts.add(input) : api.contacts.update(target.id, input);
     const result = await request.catch(() => null);
     savingRef.current = false;
-    setSaving(false);
+    // 保存中に無効にした Save からはフォーカスが body へ外れるので、失敗時に戻せるよう有効に戻す描画を確定させる。
+    flushSync(() => setSaving(false));
     if ((result?.status === 201 || result?.status === 200) && result.data && 'id' in result.data) {
       const saved = result.data;
       const applySaved = (list: Contact[]): Contact[] =>
@@ -263,6 +266,7 @@ export function SmartTablePage(): JSX.Element | null {
       const index = computeVisibleContacts(applySaved(contacts), filters, sort).findIndex((c) => c.id === saved.id);
       if (index >= 0) setPageIndex(Math.floor(index / PAGE_SIZE));
     } else {
+      if (focused instanceof HTMLElement && document.activeElement === document.body) focused.focus();
       setError(result?.data && 'error' in result.data ? result.data.error : 'Could not save the contact');
     }
   };
