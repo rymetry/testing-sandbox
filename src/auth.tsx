@@ -5,6 +5,7 @@ export interface AuthContextValue {
   user: string | null;
   ready: boolean;
   refreshAuth: () => Promise<string | null>;
+  completeSignIn: (signInResponse: unknown) => Promise<void>;
   clearAuth: () => void;
   logout: () => Promise<void>;
 }
@@ -12,7 +13,7 @@ export interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 let inFlightMe: Promise<string | null> | null = null;
-// clearAuth / logout 実行後に、それ以前から進行していた /api/me の遅延解決が user を上書きするのを防ぐ世代番号。
+// clearAuth / logout / completeSignIn で user を直接決めた後に、それ以前から進行していた /api/me の遅延解決が user を上書きするのを防ぐ世代番号。
 let authGeneration = 0;
 
 function invalidateAuth(): void {
@@ -63,6 +64,23 @@ export function AuthProvider({ children }: { children: ReactNode }): JSX.Element
     return null;
   }, []);
 
+  // サインインや登録の成功直後に呼ぶ。サインイン自体は成功しているので、/api/me の確認に失敗したら成功応答の username で表示する。
+  const completeSignIn = useCallback(
+    async (signInResponse: unknown): Promise<void> => {
+      try {
+        await refreshAuth();
+      } catch {
+        const username =
+          typeof signInResponse === 'object' && signInResponse !== null && 'username' in signInResponse
+            ? signInResponse.username
+            : null;
+        invalidateAuth();
+        setUser(typeof username === 'string' && username ? username : null);
+      }
+    },
+    [refreshAuth],
+  );
+
   const logout = useCallback(async (): Promise<void> => {
     invalidateAuth();
     await api.logout();
@@ -97,8 +115,8 @@ export function AuthProvider({ children }: { children: ReactNode }): JSX.Element
   }, []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, ready, refreshAuth, clearAuth, logout }),
-    [user, ready, refreshAuth, clearAuth, logout],
+    () => ({ user, ready, refreshAuth, completeSignIn, clearAuth, logout }),
+    [user, ready, refreshAuth, completeSignIn, clearAuth, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
