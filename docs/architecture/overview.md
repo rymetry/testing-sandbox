@@ -18,7 +18,7 @@
 
 | 役割 | 採用 | 備考 |
 | --- | --- | --- |
-| Runtime | Browser (ES2022) / Cloudflare Workers | 開発・ビルド・運用スクリプトは Node.js 24+ |
+| Runtime | Browser (ES2022) / Cloudflare Workers | 開発・ビルド・運用スクリプトは Node.js 24.8+ |
 | Hosting | Cloudflare Workers | Static Assets + Worker + Durable Objects（Free プラン対応） |
 | Framework | Vite 8 + React 19 + React Router v7 (`@cloudflare/vite-plugin`, `@vitejs/plugin-react`) | Declarative モードの軽量 SPA。状態管理・UI 部品ライブラリは入れない |
 | Data | Cloudflare Durable Objects SQLite (`SessionDO`) | 訪問者セッション単位で分離（cookie `sid` または `X-Session-Id`、24 時間 TTL）。テーマは `localStorage` |

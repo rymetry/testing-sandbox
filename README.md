@@ -12,7 +12,7 @@
 
 ## 起動する
 
-Node.js 24 以上が必要です。
+Node.js 24.8 以上が必要です。
 
 ```bash
 npm install
