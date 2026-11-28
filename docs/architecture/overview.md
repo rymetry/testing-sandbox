@@ -22,7 +22,7 @@
 | Hosting | Cloudflare Workers | Static Assets + Worker + Durable Objects（Free プラン対応） |
 | Framework | Vite 8 + React 19 + React Router v7 (`@cloudflare/vite-plugin`, `@vitejs/plugin-react`) | Declarative モードの軽量 SPA。状態管理・UI 部品ライブラリは入れない |
 | Data | Cloudflare Durable Objects SQLite (`SessionDO`) | 訪問者セッション単位で分離（cookie `sid` または `X-Session-Id`、24 時間 TTL）。テーマは `localStorage` |
-| Test | Vitest 5 + `@vitest/coverage-v8`（`tests/unit/`）/ `node --test` (`scripts/*.test.mjs`) / `bash .agents/hooks/self-test.sh` | Unit は境界値や変換を間違えやすい純粋ロジックを Node 上で守る。設定は `vite.config.ts` と別の `vitest.config.ts`（cloudflare plugin を読ませない）。型検査は `npm run typecheck`、デプロイ束確認は `wrangler deploy --dry-run` |
+| Test | Vitest 5 + `@vitest/coverage-v8`（`tests/unit/`, `tests/integration/`）/ `node --test` (`scripts/*.test.mjs`) / `bash .agents/hooks/self-test.sh` | Unit は境界値や変換を間違えやすい純粋ロジックを Node 上で守る。Integration は README の API 契約とセッション分離を、`globalSetup` で起動した実 Worker（Vite の `createServer()` + `@cloudflare/vite-plugin`、空きポート、`persistState: false` で状態はメモリ上だけ）に HTTP 越しで守る。テストごとにランダムな `X-Session-Id` で Durable Object を分ける。設定は `vite.config.ts` と別の `vitest.config.ts`（Unit に cloudflare plugin を読ませない）。型検査は `npm run typecheck`、デプロイ束確認は `wrangler deploy --dry-run` |
 
 ### 層と入口
 
@@ -38,7 +38,7 @@
 **守り方**：
 - `npm run typecheck` が `tsconfig.json`（ブラウザ DOM 型・`react-jsx`・`erasableSyntaxOnly`）と `tsconfig.worker.json`（Workers 型）を独立して検証し（テストは `tsconfig.test.json`）、クライアントから Workers 専用 API への依存、Worker への React 混入、および Node.js Type Stripping 非対応構文の混入を防ぐ。
 - `node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh` を PR CI（`.github/workflows/pr-ci.yml`）で毎回実行する。`scripts/ui-contract.test.mjs` が `MAIN_LINKS` 順序・ラベル・パス、全ナビゲーションリンク間の部分一致衝突、共通シェル（`src/shell/` 再帰走査＋`src/auth.tsx`＋`index.html`）への禁止ロール・外部 UI 部品・生 HTML 注入の非混入、`src/styles/tokens.css` の WCAG AA / 1.4.11 コントラスト比・トークン網羅性・Dark 2 ブロック整合性を自動で守る。
-- `npm run test:coverage`（Vitest）を PR CI で毎回実行し、カバレッジ（V8、閾値なし）の表をジョブのサマリーに出す。数字に入るのは Unit が同じプロセスで実行したコードだけで、Worker の API ハンドラや画面は Unit の対象外なので、全体の割合は低く出る。
+- `npm run test:coverage`（Vitest）を PR CI で毎回実行し、カバレッジ（V8、閾値なし）の表をジョブのサマリーに出す。数字に入るのは Vitest のテストプロセス（Node）で実行したコードだけで、Integration が workerd 上で実行する Worker の API ハンドラや、画面は入らないので、全体の割合は低く出る（Integration が期待値を読むために import する `worker/seed.ts` は入る）。
 - 静的ガードでは捕まえられない箇所（`src/shell/`・`src/auth.tsx` 外に置かれた共通ラッパー部品、DOM 参照経由の間接的な属性操作、実 CSS で `CONTRAST_PAIRS` 未登録の既存トークン同士を組み合わせた新規前景/背景ペアと `CONTRAST_PAIRS` 追記漏れ、`src/styles/tokens.css` 外の直書き色、`opacity` 合成、各ページの `README.md` 個別契約、`src/pages/UnnamedPage.tsx` の無名仕様維持、`src/` から `worker/api/` 等への直接参照）は、`change-review` スキルの「UI・アクセシビリティ契約」観点と `README.md` 照合で守る。
 
 ## 後で決めること
