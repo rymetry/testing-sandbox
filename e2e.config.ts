@@ -7,10 +7,11 @@ export default {
   targets: [
     {
       engine: web(),
-      // 開発サーバー（3000 番）と分けた E2E 専用のポートで起動する。既に何かが応答していれば、それを使わずに失敗する（reuseExisting なし）。
+      // ポート 0 で e2e が実行ごとに空きポートを選び {port} に入れる（別の作業ツリーと同時に走らせても衝突しない）。
+      // 開発サーバー（3000 番）とは別で、strictPort なので選ばれたポートを使えなければ失敗する。
       app: {
-        url: 'http://localhost:4173',
-        command: { executable: 'npm', args: ['run', 'preview', '--', '--port', '4173'] },
+        url: 'http://127.0.0.1:0',
+        command: { executable: 'npm', args: ['run', 'preview', '--', '--host', '127.0.0.1', '--port', '{port}'], env: { DISABLE_WORKER_INSPECTOR: '1' } },
       },
     },
   ],
