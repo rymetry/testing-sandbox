@@ -7,7 +7,8 @@ export function summarize(values: Record<string, string | boolean>): string {
 }
 
 export function formatSize(bytes: number): string {
-  if (bytes >= KB * KB) return `${(bytes / KB / KB).toFixed(1)} MB`;
+  // KB に丸めると 1024 になる値は "1024 KB" ではなく MB で表示する。
+  if (Math.round(bytes / KB) >= KB) return `${(bytes / KB / KB).toFixed(1)} MB`;
   if (bytes >= KB) return `${Math.round(bytes / KB)} KB`;
   return `${bytes} B`;
 }

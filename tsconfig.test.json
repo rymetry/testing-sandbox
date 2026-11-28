@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["tests", "vitest.config.ts"],
+  "exclude": ["tests/unit/worker"]
+}
