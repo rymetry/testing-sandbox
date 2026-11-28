@@ -9,7 +9,8 @@ updates:
       actions:
         patterns:
           - "*"
-  # 自動マージ対象の開発依存は 1 PR = 1 直接依存に保ち、固定 peer 依存を持つ React 系のみグループ化して手動レビューする
+  # 自動マージ対象の開発依存は 1 PR = 1 直接依存か、互いを peer で要求する vitest / e2e の組 1 つに保つ
+  # React 系も固定 peer 依存のためグループ化するが、こちらは手動レビュー
   - package-ecosystem: npm
     directory: /
     schedule:
@@ -24,3 +25,12 @@ updates:
           - "react-dom"
           - "@types/react"
           - "@types/react-dom"
+      # scripts/dependabot-policy.mjs の updateGroups と同じ組にする
+      vitest:
+        patterns:
+          - "vitest"
+          - "@vitest/coverage-v8"
+      e2e:
+        patterns:
+          - "e2e"
+          - "@e2e-dev/web"

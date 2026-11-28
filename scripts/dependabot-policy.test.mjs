@@ -96,17 +96,20 @@ function updateFixture({ name = 'vite', from = '8.3.5', to = '8.3.6' } = {}) {
   };
 }
 
+// 戻り値の件数まで照合するため、名前の一覧を完全一致で比べる。
+const changedNames = (fixture) => checkDependencies(fixture).map(({ name }) => name);
+
 test('allows only one pinned, ordinary patch or minor across all allowlisted devDependencies', () => {
-  assert.deepEqual(checkDependencies(updateFixture()), { name: 'vite', from: '8.3.5', to: '8.3.6' });
+  assert.deepEqual(checkDependencies(updateFixture()), [{ name: 'vite', from: '8.3.5', to: '8.3.6' }]);
   assert.deepEqual(checkDependencies(updateFixture({
     name: '@cloudflare/workers-types', from: '5.20261029.1', to: '5.20261109.1',
-  })), { name: '@cloudflare/workers-types', from: '5.20261029.1', to: '5.20261109.1' });
+  })), [{ name: '@cloudflare/workers-types', from: '5.20261029.1', to: '5.20261109.1' }]);
   assert.deepEqual(checkDependencies(updateFixture({
     name: '@fontsource/ibm-plex-sans', from: '5.3.0', to: '5.3.1',
-  })), { name: '@fontsource/ibm-plex-sans', from: '5.3.0', to: '5.3.1' });
+  })), [{ name: '@fontsource/ibm-plex-sans', from: '5.3.0', to: '5.3.1' }]);
   assert.deepEqual(checkDependencies(updateFixture({
     name: 'typescript', from: '7.0.2', to: '7.0.3',
-  })), { name: 'typescript', from: '7.0.2', to: '7.0.3' });
+  })), [{ name: 'typescript', from: '7.0.2', to: '7.0.3' }]);
 });
 const versionRejected = '安定版の固定バージョンを同一メジャー内で上げる場合のみ対象です';
 for (const [name, versions, message] of [
@@ -165,7 +168,7 @@ test('allows Vite Rolldown update including new reachable wasm runtime transitiv
   });
   fixture.nextLock.packages['node_modules/@emnapi/core'] = packageEntry('@emnapi/core', '1.7.1');
   fixture.nextLock.packages['node_modules/@napi-rs/wasm-runtime'] = packageEntry('@napi-rs/wasm-runtime', '1.1.1');
-  assert.deepEqual(checkDependencies(fixture), { name: 'vite', from: '8.3.5', to: '8.3.6' });
+  assert.deepEqual(checkDependencies(fixture), [{ name: 'vite', from: '8.3.5', to: '8.3.6' }]);
 });
 
 test('allows Wrangler update adding new reachable transitive packages while blocking unreachable edits', () => {
@@ -179,7 +182,7 @@ test('allows Wrangler update adding new reachable transitive packages while bloc
   });
   fixture.nextLock.packages['node_modules/@cloudflare/workers-utils/node_modules/undici'] = packageEntry('undici', '7.30.2');
   fixture.nextLock.packages['node_modules/cloudflare'] = packageEntry('cloudflare', '5.2.0');
-  assert.deepEqual(checkDependencies(fixture), { name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  assert.deepEqual(checkDependencies(fixture), [{ name: 'wrangler', from: '4.162.0', to: '4.167.0' }]);
 
   fixture.nextLock.packages['node_modules/stray-pkg'] = packageEntry('stray-pkg', '1.0.0');
   assert.throws(() => checkDependencies(fixture), /許可範囲外.*stray-pkg/);
@@ -199,7 +202,7 @@ test('allows TypeScript update with exact-pinned optional platform binaries', ()
     }
     lock.packages['node_modules/typescript'].optionalDependencies = optionalDependencies;
   }
-  assert.deepEqual(checkDependencies(fixture), { name: 'typescript', from: '7.0.2', to: '7.0.3' });
+  assert.deepEqual(checkDependencies(fixture), [{ name: 'typescript', from: '7.0.2', to: '7.0.3' }]);
 
   fixture.nextLock.packages['node_modules/@typescript/typescript-linux-x64'] = packageEntry('@typescript/typescript-linux-x64', '7.0.2');
   assert.throws(() => checkDependencies(fixture), /固定依存が一致しません.*typescript-linux-x64/);
@@ -216,7 +219,7 @@ test('supports nested Wrangler without granting permission to update the separat
     });
     lock.packages['node_modules/workerd'] = packageEntry('workerd', workerd, { hasInstallScript: true });
   }
-  assert.equal(checkDependencies(fixture).name, name);
+  assert.deepEqual(changedNames(fixture), [name]);
   fixture.nextLock.packages['node_modules/wrangler'] = packageEntry('wrangler', '4.162.0');
   assert.throws(() => checkDependencies(fixture), /許可範囲外/);
 });
@@ -228,7 +231,7 @@ test('does not traverse into a hoisted direct dependency that the updated tool r
     lock.packages['node_modules/wrangler'] = packageEntry('wrangler', '4.155.0');
     lock.packages[`node_modules/${name}`].dependencies = { wrangler: '^4.0.0' };
   }
-  assert.deepEqual(checkDependencies(fixture), { name, from: '1.66.0', to: '1.69.1' });
+  assert.deepEqual(checkDependencies(fixture), [{ name, from: '1.66.0', to: '1.69.1' }]);
   fixture.nextLock.packages['node_modules/wrangler'] = packageEntry('wrangler', '4.162.0');
   assert.throws(() => checkDependencies(fixture), /許可範囲外.*node_modules\/wrangler/);
 });
@@ -240,7 +243,7 @@ test('treats root dependencies, not only devDependencies, as separately pinned d
     lock.packages['node_modules/wrangler'].dependencies = { 'shared-runtime': '^1.0.0' };
     lock.packages['node_modules/shared-runtime'] = packageEntry('shared-runtime', '1.0.0');
   }
-  assert.deepEqual(checkDependencies(fixture), { name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  assert.deepEqual(checkDependencies(fixture), [{ name: 'wrangler', from: '4.162.0', to: '4.167.0' }]);
   fixture.nextLock.packages['node_modules/shared-runtime'] = packageEntry('shared-runtime', '1.1.0');
   assert.throws(() => checkDependencies(fixture), /許可範囲外.*node_modules\/shared-runtime/);
 });
@@ -257,7 +260,7 @@ test('allows pre-existing allowlisted install scripts (workerd, esbuild, fsevent
     fixture.nextLock.packages['node_modules/wrangler'].dependencies = { [pkg]: toVer };
     fixture.nextLock.packages[`node_modules/${pkg}`] = fixture.previousLock.packages[`node_modules/${pkg}`];
     fixture.nextLock.packages[`node_modules/wrangler/node_modules/${pkg}`] = packageEntry(pkg, toVer, { hasInstallScript: true });
-    assert.equal(checkDependencies(fixture).name, 'wrangler');
+    assert.deepEqual(changedNames(fixture), ['wrangler']);
 
     // 更新前の oldReachable でそのパッケージに hasInstallScript が無かったなら拒否する。
     const withoutScript = packageEntry(pkg, fromVer);
@@ -303,9 +306,9 @@ test('enforces the 200 changed lockfile entries boundary (allows >40 and 200, re
     return fixture;
   }
   // 直接 1 件 + 推移的 55 件 = 56 件の変更（PR #15 相当の規模、40 件超）
-  assert.equal(checkDependencies(fixtureWithChanges(55)).name, 'wrangler');
+  assert.deepEqual(changedNames(fixtureWithChanges(55)), ['wrangler']);
   // ちょうど 200 件の変更（直接 1 件 + 推移的 199 件）
-  assert.equal(checkDependencies(fixtureWithChanges(199)).name, 'wrangler');
+  assert.deepEqual(changedNames(fixtureWithChanges(199)), ['wrangler']);
   // 201 件の変更は上限の 200 件を超える
   assert.throws(() => checkDependencies(fixtureWithChanges(200)), /変更件数が多すぎます/);
 });
@@ -360,20 +363,20 @@ function mockNpm(fixture) {
 
 test('checks exact registry versions, integrity, forged dependencies, and skips leaf packages', async () => {
   const fixture = viteWithRolldown();
-  const change = checkDependencies(fixture);
+  const changes = checkDependencies(fixture);
   const npm = mockNpm(fixture);
-  await checkRegistry({ ...fixture, change }, npm);
-  await assert.rejects(() => checkRegistry({ ...fixture, change }, async (url, options) => {
+  await checkRegistry({ ...fixture, changes }, npm);
+  await assert.rejects(() => checkRegistry({ ...fixture, changes }, async (url, options) => {
     const response = await npm(url, options);
     const published = await response.json();
     return { ok: true, json: async () => ({ ...published, dependencies: { forged: '1.0.0' } }) };
   }), /一致しません/);
-  await assert.rejects(() => checkRegistry({ ...fixture, change }, async (url, options) => {
+  await assert.rejects(() => checkRegistry({ ...fixture, changes }, async (url, options) => {
     const response = await npm(url, options);
     const published = await response.json();
     return { ok: true, json: async () => ({ ...published, scripts: { postinstall: 'echo pwn' } }) };
   }), /一致しません/);
-  await assert.rejects(() => checkRegistry({ ...fixture, change }, async () => ({ ok: false })),
+  await assert.rejects(() => checkRegistry({ ...fixture, changes }, async () => ({ ok: false })),
     /確認できない/);
 
   let leafCalls = 0;
@@ -382,8 +385,8 @@ test('checks exact registry versions, integrity, forged dependencies, and skips 
     ['@fontsource/ibm-plex-sans', '5.3.0', '5.3.1'],
   ]) {
     const leaf = updateFixture({ name, from, to });
-    const leafChange = checkDependencies(leaf);
-    await checkRegistry({ ...leaf, change: leafChange }, async () => {
+    const leafChanges = checkDependencies(leaf);
+    await checkRegistry({ ...leaf, changes: leafChanges }, async () => {
       leafCalls += 1;
       throw new Error('leaf package should not fetch registry metadata');
     });
@@ -400,13 +403,13 @@ test('limits checkRegistry concurrency to 8 and enforces request timeout via Abo
     fixture.nextLock.packages[`node_modules/${pkg}`] = packageEntry(pkg, '1.0.0');
   }
   fixture.nextLock.packages['node_modules/wrangler'].dependencies = deps;
-  const change = checkDependencies(fixture);
+  const changes = checkDependencies(fixture);
 
   const npm = mockNpm(fixture);
   let inFlight = 0;
   let maxInFlight = 0;
   let totalCalls = 0;
-  await checkRegistry({ ...fixture, change }, async (url, options) => {
+  await checkRegistry({ ...fixture, changes }, async (url, options) => {
     inFlight += 1;
     totalCalls += 1;
     maxInFlight = Math.max(maxInFlight, inFlight);
@@ -422,9 +425,9 @@ test('limits checkRegistry concurrency to 8 and enforces request timeout via Abo
   assert.equal(maxInFlight, 8);
 
   const singleFixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
-  const singleChange = checkDependencies(singleFixture);
+  const singleChanges = checkDependencies(singleFixture);
   let observedSignal = null;
-  await assert.rejects(() => checkRegistry({ ...singleFixture, change: singleChange }, (_url, options) => {
+  await assert.rejects(() => checkRegistry({ ...singleFixture, changes: singleChanges }, (_url, options) => {
     observedSignal = options.signal;
     return new Promise((_resolve, reject) => {
       options.signal.addEventListener('abort', () => reject(options.signal.reason ?? new Error('aborted')));
@@ -441,14 +444,14 @@ test('checks every exact incoming edge across the entire reachable graph, includ
     lock.packages['node_modules/rolldown'].optionalDependencies[binder] = version;
     lock.packages[`node_modules/${binder}`] = packageEntry(binder, version, { os: ['win32'], cpu: ['x64'] });
   }
-  assert.equal(checkDependencies(fixture).name, 'vite');
+  assert.deepEqual(changedNames(fixture), ['vite']);
   fixture.nextLock.packages['node_modules/rolldown'].optionalDependencies[binder] = '1.2.15';
   assert.throws(() => checkDependencies(fixture), /固定依存が一致しません.*binding-win32-x64-msvc/);
 
   // optional な依存がプラットフォームのロックファイルに無いのは正当な状態。
   delete fixture.previousLock.packages[`node_modules/${binder}`];
   delete fixture.nextLock.packages[`node_modules/${binder}`];
-  assert.equal(checkDependencies(fixture).name, 'vite');
+  assert.deepEqual(changedNames(fixture), ['vite']);
 
   delete fixture.nextLock.packages['node_modules/rolldown'];
   assert.throws(() => checkDependencies(fixture), /固定依存が一致しません.*rolldown/);
@@ -472,7 +475,7 @@ test('validates exact prerelease pins against the nearest nested package, not th
   }
   fixture.previousLock.packages['node_modules/wrangler/node_modules/miniflare'] = packageEntry('miniflare', '5.0.0-beta.1');
   fixture.nextLock.packages['node_modules/wrangler/node_modules/miniflare'] = packageEntry('miniflare', '5.0.0-beta.2');
-  assert.equal(checkDependencies(fixture).name, 'wrangler');
+  assert.deepEqual(changedNames(fixture), ['wrangler']);
   fixture.nextLock.packages['node_modules/wrangler/node_modules/miniflare'] = packageEntry('miniflare', '5.0.0-beta.3');
   assert.throws(() => checkDependencies(fixture), /固定依存が一致しません.*miniflare/);
 });
@@ -507,7 +510,7 @@ test('rejects mutating or deleting a shared hoisted dependency pinned or require
   const nestedUpdate = sharedHoistedFixture();
   nestedUpdate.nextLock.packages['node_modules/wrangler'].dependencies.esbuild = '0.28.3';
   nestedUpdate.nextLock.packages['node_modules/wrangler/node_modules/esbuild'] = packageEntry('esbuild', '0.28.3', { hasInstallScript: true });
-  assert.deepEqual(checkDependencies(nestedUpdate), { name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  assert.deepEqual(checkDependencies(nestedUpdate), [{ name: 'wrangler', from: '4.162.0', to: '4.167.0' }]);
 
   // ホイスティングされた esbuild をその場で書き換えると、@cloudflare/vite-plugin/node_modules/wrangler の完全一致固定に違反する。
   const mutatedHoisted = sharedHoistedFixture();
@@ -537,14 +540,14 @@ test('aborts in-flight requests and stops dispatching queued packages immediatel
     fixture.nextLock.packages[`node_modules/${pkg}`] = packageEntry(pkg, '1.0.0');
   }
   fixture.nextLock.packages['node_modules/wrangler'].dependencies = deps;
-  const change = checkDependencies(fixture);
+  const changes = checkDependencies(fixture);
 
   let totalCalls = 0;
   let callsAfterReject = 0;
   let rejected = false;
   const siblingSignals = [];
 
-  await assert.rejects(() => checkRegistry({ ...fixture, change }, (_url, options) => {
+  await assert.rejects(() => checkRegistry({ ...fixture, changes }, (_url, options) => {
     totalCalls += 1;
     if (rejected) callsAfterReject += 1;
     if (totalCalls === 1) {
@@ -602,7 +605,7 @@ test('enforces the 2000 lockfile packages boundary on both before and after lock
     return fixture;
   }
 
-  assert.equal(checkDependencies(fixtureWithLockSize(2000, 2000)).name, 'wrangler');
+  assert.deepEqual(changedNames(fixtureWithLockSize(2000, 2000)), ['wrangler']);
   assert.throws(() => checkDependencies(fixtureWithLockSize(2000, 2001)), /大きすぎます/);
   assert.throws(() => checkDependencies(fixtureWithLockSize(2001, 2000)), /大きすぎます/);
 });
@@ -614,12 +617,12 @@ test('allows deleting oldReachable transitive entries, rejects unreachable delet
   fixture.previousLock.packages['node_modules/unrelated-existing'] = packageEntry('unrelated-existing', '1.0.0');
   fixture.nextLock.packages['node_modules/unrelated-existing'] = fixture.previousLock.packages['node_modules/unrelated-existing'];
 
-  const change = checkDependencies(fixture);
-  assert.deepEqual(change, { name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  const changes = checkDependencies(fixture);
+  assert.deepEqual(changes, [{ name: 'wrangler', from: '4.162.0', to: '4.167.0' }]);
 
   const fetched = [];
   const npm = mockNpm(fixture);
-  await checkRegistry({ ...fixture, change }, async (url, options) => {
+  await checkRegistry({ ...fixture, changes }, async (url, options) => {
     const [, pkg, version] = new URL(url).pathname.split('/').map(decodeURIComponent);
     fetched.push(`${pkg}@${version}`);
     return npm(url, options);
@@ -640,7 +643,7 @@ test('allows deleting oldReachable transitive entries, rejects unreachable delet
 test('rejects transitive entries with inBundle, link, or mismatched name while allowing matching name', () => {
   const validWithName = viteWithRolldown();
   validWithName.nextLock.packages['node_modules/rolldown'].name = 'rolldown';
-  assert.equal(checkDependencies(validWithName).name, 'vite');
+  assert.deepEqual(changedNames(validWithName), ['vite']);
 
   for (const [label, mutate] of Object.entries({
     'mismatched name': (entry) => { entry.name = 'forged-pkg'; },
@@ -669,7 +672,7 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
   const fixture = viteWithRolldown();
   fixture.nextLock.packages['node_modules/rolldown'].peerDependencies = { vite: '^8.0.0' };
   fixture.nextLock.packages['node_modules/rolldown'].peerDependenciesMeta = { vite: { optional: true } };
-  const change = checkDependencies(fixture);
+  const changes = checkDependencies(fixture);
   const baseNpm = mockNpm(fixture);
 
   const withRolldownOverride = (mutatePublished) => async (url, options) => {
@@ -680,7 +683,7 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
   };
 
   // optionalDependencies、peerDependencies、peerDependenciesMeta が入った基準の状態は通る。
-  await checkRegistry({ ...fixture, change }, baseNpm);
+  await checkRegistry({ ...fixture, changes }, baseNpm);
 
   // 空または false の bundleDependencies / bundledDependencies は許可する。
   for (const allowedBundle of [
@@ -689,7 +692,7 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
     { bundleDependencies: false },
     { bundledDependencies: false },
   ]) {
-    await checkRegistry({ ...fixture, change }, withRolldownOverride((published) => Object.assign(published, allowedBundle)));
+    await checkRegistry({ ...fixture, changes }, withRolldownOverride((published) => Object.assign(published, allowedBundle)));
   }
 
   for (const [label, mutatePublished] of Object.entries({
@@ -709,7 +712,7 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
     'boolean true bundleDependencies': (p) => { p.bundleDependencies = true; },
     'boolean true bundledDependencies': (p) => { p.bundledDependencies = true; },
   })) {
-    await assert.rejects(() => checkRegistry({ ...fixture, change }, withRolldownOverride(mutatePublished)),
+    await assert.rejects(() => checkRegistry({ ...fixture, changes }, withRolldownOverride(mutatePublished)),
       /一致しません/, `expected checkRegistry rejection for ${label}`);
   }
 
@@ -719,7 +722,7 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
   installFixture.previousLock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.2', { hasInstallScript: true });
   installFixture.nextLock.packages['node_modules/wrangler'].dependencies = { esbuild: '0.28.3' };
   installFixture.nextLock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.3', { hasInstallScript: true });
-  const installChange = checkDependencies(installFixture);
+  const installChanges = checkDependencies(installFixture);
 
   const installNpm = (esbuildPublishedExtra) => async (url, options) => {
     const [, pkg, version] = new URL(url).pathname.split('/').map(decodeURIComponent);
@@ -742,11 +745,224 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
     { gypfile: true },
     { hasInstallScript: true },
   ]) {
-    await checkRegistry({ ...installFixture, change: installChange }, installNpm(matchingIndicator));
+    await checkRegistry({ ...installFixture, changes: installChanges }, installNpm(matchingIndicator));
   }
 
-  await assert.rejects(() => checkRegistry({ ...installFixture, change: installChange }, installNpm({ scripts: {} })),
+  await assert.rejects(() => checkRegistry({ ...installFixture, changes: installChanges }, installNpm({ scripts: {} })),
     /一致しません/);
+});
+
+// updateFixture に、同じ PR で上がる開発依存をもう 1 件足す。
+function addUpdate(fixture, { name, from, to }) {
+  for (const [manifest, lock, version] of [
+    [fixture.previousManifest, fixture.previousLock, from],
+    [fixture.nextManifest, fixture.nextLock, to],
+  ]) {
+    manifest.devDependencies[name] = version;
+    lock.packages[''].devDependencies[name] = version;
+    lock.packages[`node_modules/${name}`] = packageEntry(name, version, { dev: true });
+  }
+  return fixture;
+}
+
+// 組の片方だけの更新に戻す。指定したエントリーも更新前のままにする。
+function revertUpdate(fixture, name, paths = []) {
+  const version = fixture.previousManifest.devDependencies[name];
+  fixture.nextManifest.devDependencies[name] = version;
+  fixture.nextLock.packages[''].devDependencies[name] = version;
+  for (const path of [`node_modules/${name}`, ...paths]) {
+    if (Object.hasOwn(fixture.previousLock.packages, path)) fixture.nextLock.packages[path] = fixture.previousLock.packages[path];
+    else delete fixture.nextLock.packages[path];
+  }
+  return fixture;
+}
+
+// npm で再現した vitest + @vitest/coverage-v8 5.1.1 → 5.1.2 に沿う。e2e の @vitest/expect と
+// @vitest/spy・chai を共有し、新しい @vitest/spy は @vitest/mocker の下に入る。
+// coverage-v8 側にも推移的な変更（ast-v8-to-istanbul）を置き、両方の起点から辿ることを確かめる。
+function vitestPair() {
+  const fixture = addUpdate(updateFixture({ name: 'vitest', from: '5.1.1', to: '5.1.2' }),
+    { name: '@vitest/coverage-v8', from: '5.1.1', to: '5.1.2' });
+  for (const manifest of [fixture.previousManifest, fixture.nextManifest]) manifest.devDependencies.e2e = '0.25.0';
+  for (const [lock, version, istanbul] of [[fixture.previousLock, '5.1.1', '1.0.8'], [fixture.nextLock, '5.1.2', '1.0.9']]) {
+    const packages = lock.packages;
+    packages[''].devDependencies.e2e = '0.25.0';
+    packages['node_modules/vitest'].dependencies = { '@vitest/mocker': version, chai: '^6.3.0' };
+    Object.assign(packages['node_modules/@vitest/coverage-v8'], {
+      dependencies: { 'ast-v8-to-istanbul': istanbul },
+      peerDependencies: { vitest: version },
+    });
+    packages['node_modules/@vitest/mocker'] = packageEntry('@vitest/mocker', version, { dependencies: { '@vitest/spy': version } });
+    packages['node_modules/ast-v8-to-istanbul'] = packageEntry('ast-v8-to-istanbul', istanbul);
+    packages['node_modules/chai'] = packageEntry('chai', '6.3.0');
+    packages['node_modules/e2e'] = packageEntry('e2e', '0.25.0', { dependencies: { '@vitest/expect': '5.1.1' } });
+    packages['node_modules/@vitest/expect'] = packageEntry('@vitest/expect', '5.1.1', {
+      dependencies: { '@vitest/spy': '5.1.1', chai: '^6.3.0' },
+    });
+    packages['node_modules/@vitest/spy'] = packageEntry('@vitest/spy', '5.1.1');
+  }
+  fixture.nextLock.packages['node_modules/@vitest/mocker/node_modules/@vitest/spy'] = packageEntry('@vitest/spy', '5.1.2');
+  return fixture;
+}
+
+// npm で再現した e2e 0.24.0 + @e2e-dev/web 0.16.1 → 0.25.0 + 0.17.0 に沿う。@e2e-dev/web は @e2e-dev/core を
+// peer で要求し、実体は e2e の依存として入る。web 側にも推移的な変更（playwright-core）を置く。
+function e2ePair() {
+  const fixture = addUpdate(updateFixture({ name: 'e2e', from: '0.24.0', to: '0.25.0' }),
+    { name: '@e2e-dev/web', from: '0.16.1', to: '0.17.0' });
+  const binding = '@oxc-parser/binding-linux-x64-gnu';
+  for (const [lock, version, oxc, playwright] of [
+    [fixture.previousLock, '0.24.0', '0.159.0', '1.65.0'],
+    [fixture.nextLock, '0.25.0', '0.160.0', '1.65.1'],
+  ]) {
+    const packages = lock.packages;
+    packages['node_modules/e2e'].dependencies = { '@e2e-dev/core': version, 'oxc-parser': oxc };
+    packages['node_modules/@e2e-dev/core'] = packageEntry('@e2e-dev/core', version, { dependencies: { pixelmatch: '8.0.0' } });
+    packages['node_modules/pixelmatch'] = packageEntry('pixelmatch', '8.0.0');
+    packages['node_modules/oxc-parser'] = packageEntry('oxc-parser', oxc, { optionalDependencies: { [binding]: oxc } });
+    packages[`node_modules/${binding}`] = packageEntry(binding, oxc, { os: ['linux'], cpu: ['x64'] });
+    Object.assign(packages['node_modules/@e2e-dev/web'], {
+      dependencies: { 'playwright-core': playwright },
+      peerDependencies: { '@e2e-dev/core': `>=${version} <1`, e2e: `>=${version} <1` },
+      peerDependenciesMeta: { e2e: { optional: true } },
+    });
+    packages['node_modules/playwright-core'] = packageEntry('playwright-core', playwright);
+  }
+  return fixture;
+}
+
+test('allows each defined update group with transitive changes reachable from either member', () => {
+  assert.deepEqual(checkDependencies(vitestPair()), [
+    { name: 'vitest', from: '5.1.1', to: '5.1.2' },
+    { name: '@vitest/coverage-v8', from: '5.1.1', to: '5.1.2' },
+  ]);
+  assert.deepEqual(checkDependencies(e2ePair()), [
+    { name: 'e2e', from: '0.24.0', to: '0.25.0' },
+    { name: '@e2e-dev/web', from: '0.16.1', to: '0.17.0' },
+  ]);
+});
+
+test('allows one member of a group alone and keeps the other member as a separately pinned direct dependency', () => {
+  const e2eOnly = revertUpdate(e2ePair(), '@e2e-dev/web', ['node_modules/playwright-core']);
+  assert.deepEqual(checkDependencies(e2eOnly), [{ name: 'e2e', from: '0.24.0', to: '0.25.0' }]);
+
+  // 範囲指定にして、固定ピンの検査ではなく到達範囲の検査で止まることを確かめる。
+  // 到達範囲は組の全員ではなく、変更されたメンバーから辿れる範囲に限る。
+  for (const lock of [e2eOnly.previousLock, e2eOnly.nextLock]) {
+    lock.packages['node_modules/@e2e-dev/web'] = { ...lock.packages['node_modules/@e2e-dev/web'], dependencies: { 'playwright-core': '^1.65.0' } };
+  }
+  assert.deepEqual(changedNames(e2eOnly), ['e2e']);
+  e2eOnly.nextLock.packages['node_modules/playwright-core'] = packageEntry('playwright-core', '1.65.1');
+  assert.throws(() => checkDependencies(e2eOnly), { message: '対象ツールの依存グラフ・許可範囲外の変更: node_modules/playwright-core' });
+});
+
+test('rejects updating a group together with an unrelated or unlisted dependency, across groups, or with no change', () => {
+  const groupRejected = '同時に上げられるのは定義した組の中だけです';
+  const withUnrelated = addUpdate(vitestPair(), { name: 'vite', from: '8.3.7', to: '8.3.8' });
+  assert.throws(() => checkDependencies(withUnrelated), { message: groupRejected });
+  const acrossGroups = addUpdate(updateFixture({ name: 'vitest', from: '5.1.1', to: '5.1.2' }), { name: 'e2e', from: '0.24.0', to: '0.25.0' });
+  assert.throws(() => checkDependencies(acrossGroups), { message: groupRejected });
+
+  const withUnlisted = addUpdate(vitestPair(), { name: 'eslint', from: '9.0.1', to: '9.0.2' });
+  assert.throws(() => checkDependencies(withUnlisted), { message: '許可した開発依存1件のみが対象です' });
+  const unchanged = updateFixture();
+  unchanged.nextManifest = structuredClone(unchanged.previousManifest);
+  unchanged.nextLock = structuredClone(unchanged.previousLock);
+  assert.throws(() => checkDependencies(unchanged), { message: '許可した開発依存1件のみが対象です' });
+});
+
+test('allows a 0.x minor or patch update only for e2e and @e2e-dev/web', () => {
+  for (const versions of [
+    { name: 'e2e', from: '0.24.3', to: '0.25.0' },
+    { name: 'e2e', from: '0.25.0', to: '0.25.1' },
+    { name: '@e2e-dev/web', from: '0.16.1', to: '0.17.0' },
+    { name: '@e2e-dev/web', from: '0.17.0', to: '0.17.1' },
+    { name: 'e2e', from: '1.2.0', to: '1.3.0' },
+  ]) {
+    assert.deepEqual(checkDependencies(updateFixture(versions)), [versions]);
+  }
+});
+for (const [name, versions] of [
+  ['e2e 0.x to 1.0', { name: 'e2e', from: '0.25.0', to: '1.0.0' }],
+  ['@e2e-dev/web 0.x to 1.0', { name: '@e2e-dev/web', from: '0.17.0', to: '1.0.0' }],
+  // マイナー・パッチも上がっていて、同一メジャーの条件だけで止まる入力。
+  ['e2e 0.x to 1.x with a higher minor', { name: 'e2e', from: '0.25.0', to: '1.26.0' }],
+  ['@e2e-dev/web 0.x to 1.x with a higher patch', { name: '@e2e-dev/web', from: '0.17.0', to: '1.17.1' }],
+  ['major with a higher minor', { name: 'vite', from: '8.3.5', to: '9.4.0' }],
+  ['e2e 0.x minor downgrade', { name: 'e2e', from: '0.25.0', to: '0.24.9' }],
+  ['e2e 0.x patch downgrade', { name: 'e2e', from: '0.25.1', to: '0.25.0' }],
+  ['e2e 0.x prerelease', { name: 'e2e', from: '0.25.0', to: '0.25.1-nightly-20261126030206' }],
+  ['e2e major after 1.0', { name: 'e2e', from: '1.2.0', to: '2.0.0' }],
+  ['vitest 0.x minor', { name: 'vitest', from: '0.34.0', to: '0.35.0' }],
+  ['@vitest/coverage-v8 0.x patch', { name: '@vitest/coverage-v8', from: '0.34.0', to: '0.34.1' }],
+]) {
+  test(`rejects ${name}`, () => assert.throws(() => checkDependencies(updateFixture(versions)), { message: versionRejected }));
+}
+
+test('checks the version and the new lock entry of every member in a group update', () => {
+  for (const member of ['vitest', '@vitest/coverage-v8']) {
+    const major = vitestPair();
+    major.nextManifest.devDependencies[member] = '6.0.0';
+    assert.throws(() => checkDependencies(major), { message: versionRejected }, member);
+
+    const staleEntry = vitestPair();
+    staleEntry.nextLock.packages[`node_modules/${member}`] = staleEntry.previousLock.packages[`node_modules/${member}`];
+    assert.throws(() => checkDependencies(staleEntry), { message: '新しいnpmロックエントリーを確認できません' }, member);
+  }
+});
+
+test('rejects a group update that rewrites a package shared with the other group outside its own graph', () => {
+  // npm が共有の @vitest/spy を新しい版に置き換え、古い版を e2e 側の @vitest/expect の下へ移した場合。
+  const renested = vitestPair();
+  delete renested.nextLock.packages['node_modules/@vitest/mocker/node_modules/@vitest/spy'];
+  renested.nextLock.packages['node_modules/@vitest/spy'] = packageEntry('@vitest/spy', '5.1.2');
+  renested.nextLock.packages['node_modules/@vitest/expect/node_modules/@vitest/spy'] = packageEntry('@vitest/spy', '5.1.1');
+  assert.throws(() => checkDependencies(renested), {
+    message: '対象ツールの依存グラフ・許可範囲外の変更: node_modules/@vitest/expect/node_modules/@vitest/spy',
+  });
+
+  // 共有の @vitest/spy をその場で上げると、e2e 側の @vitest/expect の固定ピンが壊れる。
+  const inPlace = vitestPair();
+  delete inPlace.nextLock.packages['node_modules/@vitest/mocker/node_modules/@vitest/spy'];
+  inPlace.nextLock.packages['node_modules/@vitest/spy'] = packageEntry('@vitest/spy', '5.1.2');
+  assert.throws(() => checkDependencies(inPlace), {
+    message: 'ロックの固定依存が一致しません: node_modules/@vitest/expect -> @vitest/spy@5.1.1 (解決: 5.1.2)',
+  });
+});
+
+test('rejects an e2e update whose top-level @e2e-dev/core is held only by the peer of @e2e-dev/web', () => {
+  // 新しい @e2e-dev/core が e2e の固定より先に出ていると、npm は web の peer 用に最新版を最上位へ置き、
+  // e2e の固定版をその下に入れる。peer だけのつながりは許可しない。
+  const fixture = e2ePair();
+  fixture.nextLock.packages['node_modules/@e2e-dev/core'] = packageEntry('@e2e-dev/core', '0.25.1', {
+    peer: true, dependencies: { pixelmatch: '8.0.0' },
+  });
+  fixture.nextLock.packages['node_modules/e2e/node_modules/@e2e-dev/core'] = packageEntry('@e2e-dev/core', '0.25.0', {
+    dependencies: { pixelmatch: '8.0.0' },
+  });
+  assert.throws(() => checkDependencies(fixture), { message: '対象ツールの依存グラフ・許可範囲外の変更: node_modules/@e2e-dev/core' });
+});
+
+// 変更後のロックから名前と版でエントリーを引き（ネストしたパスも含む）、そのまま公開メタデータとして返す。
+function mockNpmFromLock(lock, fetched = []) {
+  return async (url) => {
+    const [, pkg, version] = new URL(url).pathname.split('/').map(decodeURIComponent);
+    fetched.push(`${pkg}@${version}`);
+    const [, entry] = Object.entries(lock.packages)
+      .find(([path, candidate]) => path.endsWith(`node_modules/${pkg}`) && candidate.version === version);
+    return { ok: true, json: async () => ({
+      ...entry, name: pkg, version, dist: { integrity: entry.integrity, tarball: entry.resolved },
+    }) };
+  };
+}
+
+test('checks npm registry metadata for every changed entry of both group members', async () => {
+  const fixture = vitestPair();
+  const fetched = [];
+  await checkRegistry({ ...fixture, changes: checkDependencies(fixture) }, mockNpmFromLock(fixture.nextLock, fetched));
+  assert.deepEqual(fetched.sort(), [
+    '@vitest/coverage-v8@5.1.2', '@vitest/mocker@5.1.2', '@vitest/spy@5.1.2', 'ast-v8-to-istanbul@1.0.9', 'vitest@5.1.2',
+  ]);
 });
 
 test('formatSummaryCode sanitizes newlines, HTML/Markdown, backticks, and empty errors into a single-line code span', () => {
@@ -891,4 +1107,33 @@ test('main does not request a merge when main advanced after verification', asyn
   const { logs, mergeCalls } = await runMerge(t, (s) => { s.mainShas = [s.base, 'c'.repeat(40)]; });
   assert.deepEqual(logs, ['検証済み: vite 8.3.5 -> 8.3.6', 'mainが進んだため、最新mainで再テストが必要です']);
   assert.deepEqual(mergeCalls, []);
+});
+
+function groupUpdate(scenario) {
+  Object.assign(scenario, vitestPair());
+  scenario.fetchMetadata = mockNpmFromLock(scenario.nextLock);
+}
+const groupTarget = '- 対象: `vitest` `5.1.1` -> `5.1.2`, `@vitest/coverage-v8` `5.1.1` -> `5.1.2`';
+
+test('main merges a verified group update and lists every member in the log and summary', async (t) => {
+  const { logs, mergeCalls, summary, mergeSha } = await runMerge(t, groupUpdate);
+  assert.deepEqual(logs, ['検証済み: vitest 5.1.1 -> 5.1.2, @vitest/coverage-v8 5.1.1 -> 5.1.2']);
+  assert.equal(mergeCalls.length, 1);
+  assert.equal(summary, [
+    '### Dependabot automerge: マージ完了 (PR #7)',
+    groupTarget,
+    `- マージコミット: \`${mergeSha}\``,
+    '',
+  ].join('\n'));
+});
+
+test('main lists every group member in the summary when main advanced after verification', async (t) => {
+  const { mergeCalls, summary } = await runMerge(t, (s) => { groupUpdate(s); s.mainShas = [s.base, 'c'.repeat(40)]; });
+  assert.deepEqual(mergeCalls, []);
+  assert.equal(summary, [
+    '### Dependabot automerge: スキップ (PR #7)',
+    groupTarget,
+    '- 理由: mainが進んだため、最新mainで再テストが必要です',
+    '',
+  ].join('\n'));
 });

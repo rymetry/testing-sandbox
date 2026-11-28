@@ -9,7 +9,18 @@ const graphTools = new Set([
   'wrangler',
   '@cloudflare/vite-plugin',
   'typescript',
+  'vitest',
+  '@vitest/coverage-v8',
+  'e2e',
+  '@e2e-dev/web',
 ]);
+// 互いを peer で要求し合うため、1 本の PR で同時に上げてよい組。
+const updateGroups = [
+  ['vitest', '@vitest/coverage-v8'],
+  ['e2e', '@e2e-dev/web'],
+];
+// 0.x のままマイナー更新が続くため、0.x の中での上げに限って許可する。
+const zeroMajorPackages = new Set(['e2e', '@e2e-dev/web']);
 const allowedExistingInstallScripts = new Set([
   'workerd',
   'esbuild',
@@ -66,37 +77,49 @@ export function checkDependencies({ files, previousManifest, nextManifest, previ
   '変更対象は package.json と package-lock.json のみです');
   const before = previousManifest.devDependencies;
   const after = nextManifest.devDependencies;
-  const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+  const names = [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter((name) => before[name] !== after[name]);
-  const [name] = changed;
-  requireCondition(changed.length === 1 && (leafPackages.has(name) || graphTools.has(name)), '許可した開発依存1件のみが対象です');
+  requireCondition(names.length > 0 && names.every((name) => leafPackages.has(name) || graphTools.has(name)),
+    '許可した開発依存1件のみが対象です');
+  requireCondition(names.length === 1 || updateGroups.some((group) => names.every((name) => group.includes(name))),
+    '同時に上げられるのは定義した組の中だけです');
 
   const exactStable = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
-  const oldVersion = typeof before[name] === 'string' && exactStable.exec(before[name]);
-  const newVersion = typeof after[name] === 'string' && exactStable.exec(after[name]);
-  requireCondition(oldVersion && newVersion && Number(oldVersion[1]) > 0
-    && oldVersion[1] === newVersion[1]
-    && (Number(newVersion[2]) > Number(oldVersion[2])
-      || (newVersion[2] === oldVersion[2] && Number(newVersion[3]) > Number(oldVersion[3]))),
-  '安定版の固定バージョンを同一メジャー内で上げる場合のみ対象です');
+  for (const name of names) {
+    const oldVersion = typeof before[name] === 'string' && exactStable.exec(before[name]);
+    const newVersion = typeof after[name] === 'string' && exactStable.exec(after[name]);
+    requireCondition(oldVersion && newVersion && (Number(oldVersion[1]) > 0 || zeroMajorPackages.has(name))
+      && oldVersion[1] === newVersion[1]
+      && (Number(newVersion[2]) > Number(oldVersion[2])
+        || (newVersion[2] === oldVersion[2] && Number(newVersion[3]) > Number(oldVersion[3]))),
+    '安定版の固定バージョンを同一メジャー内で上げる場合のみ対象です');
+  }
+  const updated = Object.fromEntries(names.map((name) => [name, after[name]]));
   requireCondition(isDeepStrictEqual(nextManifest,
-    { ...previousManifest, devDependencies: { ...before, [name]: after[name] } }),
+    { ...previousManifest, devDependencies: { ...before, ...updated } }),
   'マニフェストに対象以外の変更があります');
 
-  const key = `node_modules/${name}`;
-  const oldEntry = previousLock.packages?.[key];
-  const newEntry = nextLock.packages?.[key];
   const root = previousLock.packages?.[''];
-  requireCondition(previousLock.lockfileVersion === 3 && oldEntry?.version === before[name]
-    && root?.devDependencies?.[name] === before[name] && newEntry
-    && newEntry.version === after[name]
-    && newEntry.resolved === `https://registry.npmjs.org/${name}/-/${name.split('/').at(-1)}-${after[name]}.tgz`
-    && typeof newEntry.integrity === 'string' && npmIntegrity.test(newEntry.integrity)
-    && newEntry.integrity !== oldEntry.integrity
-    && !newEntry.hasInstallScript && !newEntry.link,
-  '新しいnpmロックエントリーを確認できません');
-  const nextRoot = { ...root, devDependencies: { ...root.devDependencies, [name]: after[name] } };
+  for (const name of names) {
+    const oldEntry = previousLock.packages?.[`node_modules/${name}`];
+    const newEntry = nextLock.packages?.[`node_modules/${name}`];
+    requireCondition(previousLock.lockfileVersion === 3 && oldEntry?.version === before[name]
+      && root?.devDependencies?.[name] === before[name] && newEntry
+      && newEntry.version === after[name]
+      && newEntry.resolved === `https://registry.npmjs.org/${name}/-/${name.split('/').at(-1)}-${after[name]}.tgz`
+      && typeof newEntry.integrity === 'string' && npmIntegrity.test(newEntry.integrity)
+      && newEntry.integrity !== oldEntry.integrity
+      && !newEntry.hasInstallScript && !newEntry.link,
+    '新しいnpmロックエントリーを確認できません');
+  }
+  const nextRoot = { ...root, devDependencies: { ...root.devDependencies, ...updated } };
+  const keys = names.map((name) => `node_modules/${name}`);
+  // リーフは組に入れていないので、ここに来るのは 1 件だけの更新。
+  const [name] = names;
   if (leafPackages.has(name)) {
+    const [key] = keys;
+    const oldEntry = previousLock.packages[key];
+    const newEntry = nextLock.packages[key];
     requireCondition(isDeepStrictEqual(nextLock, {
       ...previousLock,
       packages: {
@@ -106,9 +129,9 @@ export function checkDependencies({ files, previousManifest, nextManifest, previ
       },
     }), `${name} のロックに対象外の変更があります`);
   } else {
-    checkGraphToolLock({ key, root, nextRoot, previousLock, nextLock });
+    checkGraphToolLock({ keys, root, nextRoot, previousLock, nextLock });
   }
-  return { name, from: before[name], to: after[name] };
+  return names.map((name) => ({ name, from: before[name], to: after[name] }));
 }
 
 function changedPaths(before, after) {
@@ -126,9 +149,9 @@ function resolvePackage(packages, from, name) {
   if (Object.hasOwn(packages, path)) return path;
 }
 
-function reachable(packages, root, otherDirectPins) {
+function reachable(packages, roots, otherDirectPins) {
   const seen = new Set();
-  const pending = [root];
+  const pending = [...roots];
   while (pending.length) {
     const path = pending.pop();
     if (seen.has(path) || otherDirectPins.has(path)) continue;
@@ -157,7 +180,7 @@ function reachable(packages, root, otherDirectPins) {
   return seen;
 }
 
-function checkGraphToolLock({ key, root, nextRoot, previousLock, nextLock }) {
+function checkGraphToolLock({ keys, root, nextRoot, previousLock, nextLock }) {
   const before = previousLock.packages;
   const after = nextLock.packages;
   requireCondition(isDeepStrictEqual({ ...previousLock, packages: after }, nextLock)
@@ -167,12 +190,12 @@ function checkGraphToolLock({ key, root, nextRoot, previousLock, nextLock }) {
 
   const direct = new Set(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
     .flatMap((field) => Object.keys(root[field] ?? {}).map((dep) => `node_modules/${dep}`)));
-  direct.delete(key);
-  const oldReachable = reachable(before, key, direct);
-  const newReachable = reachable(after, key, direct);
+  for (const key of keys) direct.delete(key);
+  const oldReachable = reachable(before, keys, direct);
+  const newReachable = reachable(after, keys, direct);
   // 共有ホイスティング先の変更や削除が、他の直接依存の固定ピンや必須依存を壊していないか確認する。
   for (const otherKey of direct) {
-    if (Object.hasOwn(after, otherKey)) reachable(after, otherKey, new Set());
+    if (Object.hasOwn(after, otherKey)) reachable(after, [otherKey], new Set());
   }
   const changes = changedPaths(before, after);
   requireCondition(changes.length <= maxLockChanges, 'ロックの変更件数が多すぎます');
@@ -185,7 +208,7 @@ function checkGraphToolLock({ key, root, nextRoot, previousLock, nextLock }) {
   for (const path of changes) {
     const dep = nameOf(path);
     const entry = after[path];
-    requireCondition(path === key || (
+    requireCondition(keys.includes(path) || (
       (!Object.hasOwn(before, path) || oldReachable.has(path))
       && (!Object.hasOwn(after, path) || newReachable.has(path))),
     `対象ツールの依存グラフ・許可範囲外の変更: ${path}`);
@@ -219,11 +242,11 @@ async function runWithConcurrency(items, limit, worker) {
 }
 
 // checkDependencies が両方のロックファイルとその変更パスを受け入れた後にだけ呼ぶ。
-export async function checkRegistry({ change, previousLock, nextLock }, fetchMetadata = fetch, {
+export async function checkRegistry({ changes, previousLock, nextLock }, fetchMetadata = fetch, {
   concurrency = registryConcurrency,
   timeoutMs = registryTimeoutMs,
 } = {}) {
-  if (leafPackages.has(change.name)) return;
+  if (leafPackages.has(changes[0].name)) return;
   const before = previousLock.packages;
   const after = nextLock.packages;
   const entries = new Map();

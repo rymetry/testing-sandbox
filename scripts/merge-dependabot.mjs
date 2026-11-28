@@ -46,7 +46,7 @@ export async function main({ gh = runGh, fetchMetadata = fetch } = {}) {
   const base = api('git/ref/heads/main').object.sha;
   const commit = api(`commits/${run.head_sha}`);
   const rules = api('rules/branches/main?per_page=100');
-  let change;
+  let changes;
   try {
     checkRun({ run, repo, pr, base, commit, rules });
     if (pr.changed_files !== 2) throw new Error('変更対象はファイル2件のみです');
@@ -58,9 +58,9 @@ export async function main({ gh = runGh, fetchMetadata = fetch } = {}) {
       previousLock: manifest('package-lock.json', base),
       nextLock: manifest('package-lock.json', run.head_sha),
     };
-    change = checkDependencies(diff);
-    await checkRegistry({ change, previousLock: diff.previousLock, nextLock: diff.nextLock }, fetchMetadata);
-    console.log(`検証済み: ${change.name} ${change.from} -> ${change.to}`);
+    changes = checkDependencies(diff);
+    await checkRegistry({ changes, previousLock: diff.previousLock, nextLock: diff.nextLock }, fetchMetadata);
+    console.log(`検証済み: ${changes.map(({ name, from, to }) => `${name} ${from} -> ${to}`).join(', ')}`);
   } catch (error) {
     const reason = error?.message ?? error;
     console.log(`自動マージせず手動レビュー: ${reason}`);
@@ -71,12 +71,13 @@ export async function main({ gh = runGh, fetchMetadata = fetch } = {}) {
     return;
   }
 
+  const target = `- 対象: ${changes.map(({ name, from, to }) => `\`${name}\` \`${from}\` -> \`${to}\``).join(', ')}`;
   if (api('git/ref/heads/main').object.sha !== base) {
     const message = 'mainが進んだため、最新mainで再テストが必要です';
     console.log(message);
     writeSummary([
       `### Dependabot automerge: スキップ (PR #${number})`,
-      `- 対象: \`${change.name}\` \`${change.from}\` -> \`${change.to}\``,
+      target,
       `- 理由: ${message}`,
     ]);
     return;
@@ -92,7 +93,7 @@ export async function main({ gh = runGh, fetchMetadata = fetch } = {}) {
   }
   writeSummary([
     `### Dependabot automerge: マージ完了 (PR #${number})`,
-    `- 対象: \`${change.name}\` \`${change.from}\` -> \`${change.to}\``,
+    target,
     `- マージコミット: \`${result.sha}\``,
   ]);
 }
