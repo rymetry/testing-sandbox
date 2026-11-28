@@ -963,12 +963,18 @@ function readmeNames(pattern) {
 const readmeAllowlist = () => readmeNames(/^対象は(.+?)の、完全固定した/m);
 const readmeZeroMajor = () => readmeNames(/、((?:`[^`]+`(?: と )?)+) だけは 0\.x の中で/);
 // YAML パーサーを足さないため、npm の groups をこのファイルのインデントに沿って読む。
+// exclude-patterns の下の名前は組から外す指定なので、patterns の下の名前だけをメンバーにする。
 function dependabotNpmGroups() {
   const groups = [];
+  let inPatterns = false;
   for (const line of repoFile('.github/dependabot.yml').split('- package-ecosystem: npm')[1].split('\n')) {
+    const key = /^ {8}([\w-]+):$/.exec(line);
     const pattern = /^ {10}- "([^"]+)"$/.exec(line);
-    if (/^ {6}[\w-]+:$/.test(line)) groups.push([]);
-    else if (pattern) groups.at(-1).push(pattern[1]);
+    if (/^ {6}[\w-]+:$/.test(line)) {
+      groups.push([]);
+      inPatterns = false;
+    } else if (key) inPatterns = key[1] === 'patterns';
+    else if (pattern && inPatterns) groups.at(-1).push(pattern[1]);
   }
   return groups;
 }
@@ -1036,6 +1042,86 @@ test('checks npm registry metadata for every changed entry of both group members
   assert.deepEqual(fetched.sort(), [
     '@vitest/coverage-v8@5.1.2', '@vitest/mocker@5.1.2', '@vitest/spy@5.1.2', 'ast-v8-to-istanbul@1.0.9', 'vitest@5.1.2',
   ]);
+});
+
+// リーフとグラフツールの内訳も、判定のコードではなく README の Dependabot の章の箇条書きから読む。
+const readmeLeafPackages = () => readmeNames(/^- \*\*単一リーフパッケージ（(.+?)）:\*\*/m);
+const readmeGraphTools = () => readmeNames(/^- \*\*ビルドツール・コンパイラ・テストツール（(.+?)）:\*\*/m);
+
+// 対象を単独で上げ、対象が通常依存で辿る推移的パッケージも 1 件上げる。
+function withTransitiveUpdate(name) {
+  const fixture = updateFixture({ name, from: '1.2.3', to: '1.2.4' });
+  for (const [lock, version] of [[fixture.previousLock, '2.0.0'], [fixture.nextLock, '2.0.1']]) {
+    lock.packages[`node_modules/${name}`].dependencies = { 'transitive-helper': version };
+    lock.packages['node_modules/transitive-helper'] = packageEntry('transitive-helper', version);
+  }
+  return fixture;
+}
+
+test('README splits the automerge targets into leaf packages and graph tools with no overlap or omission', () => {
+  const leaves = readmeLeafPackages();
+  const graphTools = readmeGraphTools();
+  assert.ok(leaves.length > 0 && graphTools.length > 0);
+  assert.deepEqual([...leaves, ...graphTools].sort(), [...readmeAllowlist()].sort());
+});
+
+test('checks a single update of every README graph tool through its reachable lock graph and npm metadata', async () => {
+  const graphTools = readmeGraphTools();
+  assert.ok(graphTools.length > 0);
+  for (const name of graphTools) {
+    const fixture = withTransitiveUpdate(name);
+    const changes = checkDependencies(fixture);
+    assert.deepEqual(changes, [{ name, from: '1.2.3', to: '1.2.4' }], name);
+
+    const fetched = [];
+    await checkRegistry({ ...fixture, changes }, mockNpmFromLock(fixture.nextLock, fetched));
+    assert.deepEqual(fetched.sort(), [`${name}@1.2.4`, 'transitive-helper@2.0.1'].sort(), name);
+
+    // 公開版にだけインストールスクリプトがある推移的パッケージは拒否する。
+    const npm = mockNpmFromLock(fixture.nextLock);
+    await assert.rejects(() => checkRegistry({ ...fixture, changes }, async (url) => {
+      const published = await (await npm(url)).json();
+      if (published.name === 'transitive-helper') published.scripts = { postinstall: 'node install.js' };
+      return { ok: true, json: async () => published };
+    }), { message: 'ロックと公開npmメタデータが一致しません: transitive-helper@2.0.1' }, name);
+  }
+});
+
+test('limits a README leaf package update to its own lock entry and never queries npm for it', async () => {
+  const leaves = readmeLeafPackages();
+  assert.ok(leaves.length > 0);
+  for (const name of leaves) {
+    const versions = { name, from: '1.2.3', to: '1.2.4' };
+    const fixture = updateFixture(versions);
+    const changes = checkDependencies(fixture);
+    assert.deepEqual(changes, [versions], name);
+    let calls = 0;
+    await checkRegistry({ ...fixture, changes }, async () => {
+      calls += 1;
+      throw new Error('leaf package should not fetch registry metadata');
+    });
+    assert.equal(calls, 0, name);
+
+    assert.throws(() => checkDependencies(withTransitiveUpdate(name)),
+      { message: `${name} のロックに対象外の変更があります` }, name);
+  }
+});
+
+test('rejects a README leaf package update whose new lock entry is outside the npm registry or not sha512', () => {
+  const leaves = readmeLeafPackages();
+  assert.ok(leaves.length > 0);
+  for (const name of leaves) {
+    const versions = { name, from: '1.2.3', to: '1.2.4' };
+    assert.deepEqual(checkDependencies(updateFixture(versions)), [versions], name);
+    for (const [label, fields] of Object.entries({
+      'external tarball': { resolved: `https://attacker.example/${name}/-/${name.split('/').at(-1)}-1.2.4.tgz` },
+      'sha1 integrity': { integrity: `sha1-${Buffer.alloc(20, 'after').toString('base64')}` },
+    })) {
+      const fixture = updateFixture(versions);
+      Object.assign(fixture.nextLock.packages[`node_modules/${name}`], fields);
+      assert.throws(() => checkDependencies(fixture), { message: '新しいnpmロックエントリーを確認できません' }, `${name}: ${label}`);
+    }
+  }
 });
 
 test('formatSummaryCode sanitizes newlines, HTML/Markdown, backticks, and empty errors into a single-line code span', () => {
