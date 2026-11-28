@@ -34,3 +34,7 @@ jobs:
           ./node_modules/.bin/wrangler deploy --dry-run --outdir "$outdir"
       - run: node --test scripts/dependabot-policy.test.mjs
       - run: node --test scripts/ui-contract.test.mjs
+      - name: Tests with coverage
+        run: |
+          npm run test:coverage
+          { echo '### Coverage (unit)'; echo '```text'; cat coverage/coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

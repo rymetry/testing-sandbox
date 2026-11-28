@@ -94,7 +94,7 @@ function createInitialValues(layout: Layout): FormValues {
 }
 
 /** 最初に見つかった入力エラー文言（alert のアクセシブル名）を返す。問題なければ null。 */
-function validate(layout: Layout, values: FormValues): string | null {
+export function validate(layout: Layout, values: FormValues): string | null {
   for (const field of layout.fields) {
     const value = values[field.key];
     if (field.required && typeof value === 'string' && !value) return `${field.label} is required`;

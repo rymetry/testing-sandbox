@@ -33,7 +33,7 @@ description: 変更(ブランチ・PR・未コミットの差分)を複数の観
 
 ## 3. 変異テスト
 
-本リポジトリはアプリ本体に E2E / ユニットテストランナーを持たない方針のため、変異テストツールは導入していない。レビュー報告では「変異テストは未導入のため対象外」と明記し、ロジックや `scripts/*.test.mjs` を変更した場合は `writing-tests` スキルの変異パターン観点で手動確認する。
+本リポジトリは変異テストツールを導入していない。レビュー報告では「変異テストは未導入のため対象外」と明記し、ロジックや `tests/`・`scripts/*.test.mjs` を変更した場合は `writing-tests` スキルの変異パターン観点で手動確認する。
 
 ## 4. 指摘を判断する
 
@@ -49,4 +49,4 @@ description: 変更(ブランチ・PR・未コミットの差分)を複数の観
 
 ## 5. 修正した後
 
-`npm run typecheck`、`npm run build`、`node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh` をすべて通す。PR 本文には修正内容と検証結果を書き、引き継ぎは、元の PR・判断理由・次に確認する条件が分かる形で後続の Issue に残す。
+`npm run typecheck`、`npm run build`、`npm run test:coverage`、`node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh` をすべて通す。PR 本文には修正内容と検証結果を書き、引き継ぎは、元の PR・判断理由・次に確認する条件が分かる形で後続の Issue に残す。

@@ -6,10 +6,11 @@
 
 - 層にする I/O は、費用・Secret・データの持ち主・テストのしにくさに関わるものだけにする。その種類の I/O が初めて出たときに、層（ディレクトリと、入口のモジュール 1 つ）を作る。
 - I/O の手段（Durable Object binding・SQLite ストレージ・fetch クライアント・Secret）は層の外に渡さない。層の外からは入口だけを使う。
-- 守り方は、TypeScript の型境界（`tsconfig.json` / `tsconfig.worker.json` によるクライアント・Worker の分離）、自動テスト（`scripts/*.test.mjs` / `.agents/hooks/self-test.sh`）、レビューの順に選ぶ。
+- 守り方は、TypeScript の型境界（`tsconfig.json` / `tsconfig.worker.json` によるクライアント・Worker の分離）、自動テスト（`tests/`（Vitest）/ `scripts/*.test.mjs` / `.agents/hooks/self-test.sh`）、レビューの順に選ぶ。
 - フレームワーク・プラットフォームが I/O の置き場所を決めている箇所（`wrangler.jsonc` の Worker エントリポイントや Durable Object export）は例外とし、理由と一緒に「層と入口」の表に書く。
 - UI 層は宣言的な React + React Router に限定し、状態管理・データ取得・UI コンポーネント集・CSS-in-JS などの追加ライブラリは入れない。テスト自動化の「的」として素直で予測可能な DOM・アクセシビリティ契約を優先する。
-- **入れないもの（やらないこと）**：リポジトリ内の E2E テストスイート（教材・コース側で持つ方針）、追加の状態管理／データ取得／UI 部品／CSS-in-JS ライブラリ、外部データベースや秘密情報の保管。
+- テストは、アプリが使えることを守る最小限だけを置く。層ごとに守るものを 1 つに絞り、同じことを 2 つの層で重ねて検証しない。
+- **入れないもの（やらないこと）**：練習用のテストスイート（教材・コース側で持つ）、追加の状態管理／データ取得／UI 部品／CSS-in-JS ライブラリ、外部データベースや秘密情報の保管。
 
 ## 構成
 
@@ -21,7 +22,7 @@
 | Hosting | Cloudflare Workers | Static Assets + Worker + Durable Objects（Free プラン対応） |
 | Framework | Vite 8 + React 19 + React Router v7 (`@cloudflare/vite-plugin`, `@vitejs/plugin-react`) | Declarative モードの軽量 SPA。状態管理・UI 部品ライブラリは入れない |
 | Data | Cloudflare Durable Objects SQLite (`SessionDO`) | 訪問者セッション単位で分離（cookie `sid` または `X-Session-Id`、24 時間 TTL）。テーマは `localStorage` |
-| Test | `node --test` (`scripts/*.test.mjs`) / `bash .agents/hooks/self-test.sh` | アプリ本体に E2E テストは置かない方針。型検査は `npm run typecheck`、デプロイ束確認は `wrangler deploy --dry-run` |
+| Test | Vitest 5 + `@vitest/coverage-v8`（`tests/unit/`）/ `node --test` (`scripts/*.test.mjs`) / `bash .agents/hooks/self-test.sh` | Unit は境界値や変換を間違えやすい純粋ロジックを Node 上で守る。設定は `vite.config.ts` と別の `vitest.config.ts`（cloudflare plugin を読ませない）。型検査は `npm run typecheck`、デプロイ束確認は `wrangler deploy --dry-run` |
 
 ### 層と入口
 
@@ -35,8 +36,9 @@
 | CI・ガバナンス | `scripts/`, `.agents/hooks/`, `.github/workflows/` | `scripts/dependabot-policy.mjs`, `.agents/hooks/` | Dependabot 自動マージ判定、UI 契約・WCAG コントラスト検証、force push 防止、コンフリクトマーカー検出 | なし |
 
 **守り方**：
-- `npm run typecheck` が `tsconfig.json`（ブラウザ DOM 型・`react-jsx`・`erasableSyntaxOnly`）と `tsconfig.worker.json`（Workers 型）を独立して検証し、クライアントから Workers 専用 API への依存、Worker への React 混入、および Node.js Type Stripping 非対応構文の混入を防ぐ。
+- `npm run typecheck` が `tsconfig.json`（ブラウザ DOM 型・`react-jsx`・`erasableSyntaxOnly`）と `tsconfig.worker.json`（Workers 型）を独立して検証し（テストは `tsconfig.test.json`）、クライアントから Workers 専用 API への依存、Worker への React 混入、および Node.js Type Stripping 非対応構文の混入を防ぐ。
 - `node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh` を PR CI（`.github/workflows/pr-ci.yml`）で毎回実行する。`scripts/ui-contract.test.mjs` が `MAIN_LINKS` 順序・ラベル・パス、全ナビゲーションリンク間の部分一致衝突、共通シェル（`src/shell/` 再帰走査＋`src/auth.tsx`＋`index.html`）への禁止ロール・外部 UI 部品・生 HTML 注入の非混入、`src/styles/tokens.css` の WCAG AA / 1.4.11 コントラスト比・トークン網羅性・Dark 2 ブロック整合性を自動で守る。
+- `npm run test:coverage`（Vitest）を PR CI で毎回実行し、カバレッジ（V8、閾値なし）の表をジョブのサマリーに出す。数字に入るのは Unit が同じプロセスで実行したコードだけで、Worker の API ハンドラや画面は Unit の対象外なので、全体の割合は低く出る。
 - 静的ガードでは捕まえられない箇所（`src/shell/`・`src/auth.tsx` 外に置かれた共通ラッパー部品、DOM 参照経由の間接的な属性操作、実 CSS で `CONTRAST_PAIRS` 未登録の既存トークン同士を組み合わせた新規前景/背景ペアと `CONTRAST_PAIRS` 追記漏れ、`src/styles/tokens.css` 外の直書き色、`opacity` 合成、各ページの `README.md` 個別契約、`src/pages/UnnamedPage.tsx` の無名仕様維持、`src/` から `worker/api/` 等への直接参照）は、`change-review` スキルの「UI・アクセシビリティ契約」観点と `README.md` 照合で守る。
 
 ## 後で決めること
@@ -45,5 +47,6 @@
 
 ## 判断の記録
 
-- 2026-11-27(repo-template 取り込み): 現行の Vite 8 + Vanilla TS SPA、Cloudflare Workers + Durable Objects (SQLite)、共有型 `worker/types.ts`、およびアプリ本体に E2E テストを置かず `scripts/*.test.mjs` (`node --test`) と `.agents/hooks/self-test.sh` で検証する構成を正本として記録。退けた案: フロントエンドフレームワーク導入、Vitest / `@mizchi/mutator` 導入（アプリを小さく保ちテスト対象の契約に集中する方針と合わないため不採用）。（※フロントエンドフレームワーク不採用の部分は 2026-11-28 の判断で置き換え）
+- 2026-11-27(repo-template 取り込み): 現行の Vite 8 + Vanilla TS SPA、Cloudflare Workers + Durable Objects (SQLite)、共有型 `worker/types.ts`、およびアプリ本体に E2E テストを置かず `scripts/*.test.mjs` (`node --test`) と `.agents/hooks/self-test.sh` で検証する構成を正本として記録。退けた案: フロントエンドフレームワーク導入、Vitest / `@mizchi/mutator` 導入（アプリを小さく保ちテスト対象の契約に集中する方針と合わないため不採用）。（※フロントエンドフレームワーク不採用の部分は 2026-11-28 の判断で、Vitest 不採用とアプリ本体に E2E テストを置かない部分は 2026-11-29 の判断で置き換え）
 - 2026-11-28(Issue #25): 保守性（手動 `esc()` による XSS リスクと手動クリーンアップの解消）および実務に近い React アプリとしての練習価値のため、`src/` を React 19 + React Router v7（Declarative モード）へ移行し、共通シェルを `src/shell/` に分離して `scripts/ui-contract.test.mjs` をディレクトリ走査＋JSX AST 解析へ拡張する。退けた案: Vanilla TS 維持（上記課題が解消しない）、Preact / TanStack Router / SSR フレームワーク導入（現実味・固定ルート規模・Worker 構成との整合性から不採用）。
+- 2026-11-29(Issue #44): 外部スイートの「的」が壊れると利用者が練習できなくなるのに、画面や API が動くことを守る自動テストがなかったため、方針を「練習用のスイートは置かない。アプリが使えることを守る最小限のテストだけを置く」に改める。層ごとに守るものを 1 つに絞る（Unit = 純粋ロジック、Integration = README の API 契約とセッション分離、E2E = ビルド済みアプリの主要な利用フロー）。Unit は Vitest 5.1.2 + `@vitest/coverage-v8` 5.1.2 で、カバレッジは Unit のみ・閾値なし。`scripts/*.test.mjs` は `node --test` のまま移さない。退けた案: `@cloudflare/vitest-pool-workers`（peer が `vitest ^4.1.0` で、Vitest を 1 メジャー古く固定することになる）、React コンポーネントの統合テスト（jsdom + Testing Library。依存が増え、`src/auth.tsx` のモジュール変数のリセットも要る。画面の結線は E2E で守る）。

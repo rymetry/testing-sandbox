@@ -1,12 +1,13 @@
 # Agent Context
 
-テストを練習するためのサンドボックスアプリ（Todo・UI 部品集）。フロントエンドは Vite 8 + React 19 + React Router v7 の SPA（`src/`）、バックエンドは Cloudflare Workers + Durable Objects SQLite（`worker/`）で構成され、訪問者ごとにセッションが分離される。リポジトリ内に E2E テストスイートは置かない方針。
+テストを練習するためのサンドボックスアプリ（Todo・UI 部品集）。フロントエンドは Vite 8 + React 19 + React Router v7 の SPA（`src/`）、バックエンドは Cloudflare Workers + Durable Objects SQLite（`worker/`）で構成され、訪問者ごとにセッションが分離される。練習用のテストスイートは置かず、アプリが使えることを守る最小限のテストだけを置く方針。
 
 ## コマンド
 
 - Dev server: `npm run dev`（`http://localhost:3000`、Vite と Cloudflare Worker が同時に起動）
-- Typecheck: `npm run typecheck`（`src/` と `worker/` の両方を型チェック）
+- Typecheck: `npm run typecheck`（`src/`・`worker/`・`tests/` を型チェック）
 - Build: `npm run build`（クライアントと Worker を `dist/` にビルド）
+- Tests: `npm test`（Vitest、`tests/`）。カバレッジの表も出すときは `npm run test:coverage`
 - Policy tests: `node --test scripts/dependabot-policy.test.mjs`
 - UI contract tests: `node --test scripts/ui-contract.test.mjs`
 - Hook self-test: `bash .agents/hooks/self-test.sh`
@@ -37,12 +38,12 @@
 - 構成の正本は [docs/architecture/overview.md](docs/architecture/overview.md)。最初の土台を作る前、新しい種類の I/O(DB・外部 API・LLM など)を足す前、構造を変える前に `deciding-architecture` スキルを読む。overview.md の層と入口に反しないと実装できないときは、勝手に変えずに相談する。
 - 命名は、名前から役割が分かるようにし、言語とフレームワークの慣習に従う。製品名・人名・チケット番号などの固有名詞を避け、内容や役割で名付ける。
 - コメントには、コードから読み取れない理由だけを簡潔に書く。Issue 番号や変更の経緯は書かない(コミットと PR に書く)。
-- テストコード（`scripts/*.test.mjs` など）を書く・直す前に `writing-tests` スキルを読む。条件の反転、境界値のずれ、処理の削除といった変異が入ったら失敗するテストにする。
+- テストコード（`tests/`、`scripts/*.test.mjs` など）を書く・直す前に `writing-tests` スキルを読む。条件の反転、境界値のずれ、処理の削除といった変異が入ったら失敗するテストにする。
 
 ### 作業の進め方
 
 - `main` へ直接 push しない。変更は PR 経由で反映する。コミットの書き方は [CONTRIBUTING.md](CONTRIBUTING.md) に従う。
-- 完了を報告する前に `npm run typecheck`、`npm run build`、および変更に関係する検証（`node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh`）を実行し、結果を示す。
+- 完了を報告する前に `npm run typecheck`、`npm run build`、`npm run test:coverage`、および変更に関係する検証（`node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh`）を実行し、結果を示す。
 - PR を作る前に `ponytail-review` でセルフレビューする。
 - 「レビューして」と依頼されたら `change-review` スキルに従う。
 

@@ -34,7 +34,7 @@ function emptyDraft(): DraftContact {
   return { firstName: '', lastName: '', username: '', email: '', age: '' };
 }
 
-function computeVisibleContacts(
+export function computeVisibleContacts(
   contacts: Contact[],
   filters: Partial<Record<Key, string>>,
   sort: SortState | null,

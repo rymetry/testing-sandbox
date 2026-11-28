@@ -6,7 +6,7 @@
 - マークアップは**セマンティック優先**（どのツールでも `getByRole` / `getByLabel` が効く）で、主要な要素には `data-testid` も付けています。
 - 特定のテスト課題を練習するためだけのページがあります。描画が遅いページ、同じ名前のボタンが 2 つあるページに加え、iframe / Shadow DOM・動的状態・ネットワーク／リトライを扱う練習ページがあります。
 - Bondar Academy の playground にあるような **UI 部品のページ**（フォーム、datepicker、ダイアログ、ポップオーバー、トースト、ツールチップ、編集できる表、ツリー、ドラッグ＆ドロップ、グラフ、登録とパスワード再設定、ファイルのダウンロードとアップロード）があります。playground と違い、すべての部品に正しいアクセシビリティ名が付いていて、状態を持つ部品は同じデータを API からも読めます。名前の無い部品だけを集めたページが 1 つだけあります。
-- このリポジトリに E2E テストは置きません。アプリを使う教材やコースが、それぞれの側でテストを持ちます。
+- このリポジトリに練習用のテストスイートは置きません。置くのは、アプリが使えることを守る最小限のテストだけです。練習用のテストは、アプリを使う教材やコースがそれぞれの側で持ちます。
 
 **公開 URL:** https://testing-sandbox.rymetry.workers.dev
 
@@ -25,7 +25,9 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | --- | --- |
 | `npm run build` | クライアントと Worker を `dist/` にビルド |
 | `npm run preview` | 本番ビルドをローカルの 3000 番で配信 |
-| `npm run typecheck` | `src/`（ブラウザ）と `worker/`（Workers ランタイム）を型チェック |
+| `npm run typecheck` | `src/`（ブラウザ）、`worker/`（Workers ランタイム）、`tests/` を型チェック |
+| `npm test` | Vitest のテスト（`tests/`）を実行 |
+| `npm run test:coverage` | テストを実行し、カバレッジの表を出す（`coverage/`） |
 | `npm run deploy` | ビルドして Cloudflare Workers にデプロイ（事前に `npx wrangler login` が 1 回必要） |
 
 ## 画面（テストから見た仕様）
@@ -171,6 +173,8 @@ worker/session-do.ts    訪問者 1 人分の状態（todo・ユーザー・プ�
 worker/seed.ts, pdf.ts  シードデータと、依存無しの 1 ページ PDF 生成
 wrangler.jsonc          Worker の設定。SPA 用のアセット配信、run_worker_first、Durable Object のバインディング
 vite.config.ts          Vite と @cloudflare/vite-plugin（Worker が dev サーバーの中で動く）
+tests/unit/             純粋ロジックの Unit テスト（Vitest）
+vitest.config.ts        Vitest の設定（vite.config.ts を読まず、cloudflare plugin を使わない）
 AGENTS.md               開発・テスト契約保護・AI エージェント共通の運用ルール
 docs/architecture/      構成の正本（overview.md）
 ```
