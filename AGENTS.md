@@ -7,7 +7,8 @@
 - Dev server: `npm run dev`（`http://localhost:3000`、Vite と Cloudflare Worker が同時に起動）
 - Typecheck: `npm run typecheck`（`src/`・`worker/`・`tests/` を型チェック）
 - Build: `npm run build`（クライアントと Worker を `dist/` にビルド）
-- Tests: `npm test`（Vitest、`tests/`）。カバレッジの表も出すときは `npm run test:coverage`
+- Tests: `npm test`（Vitest、`tests/unit/`・`tests/integration/`）。カバレッジの表も出すときは `npm run test:coverage`
+- E2E tests: `npm run test:e2e`（ビルドして `npm run preview` を 3000 番で起動し、`tests/e2e/` を Chromium で実行。3000 番で既にサーバーが動いていれば、ビルドではなくそれに対して実行する）
 - Policy tests: `node --test scripts/dependabot-policy.test.mjs`
 - UI contract tests: `node --test scripts/ui-contract.test.mjs`
 - Hook self-test: `bash .agents/hooks/self-test.sh`
@@ -43,7 +44,7 @@
 ### 作業の進め方
 
 - `main` へ直接 push しない。変更は PR 経由で反映する。コミットの書き方は [CONTRIBUTING.md](CONTRIBUTING.md) に従う。
-- 完了を報告する前に `npm run typecheck`、`npm run build`、`npm run test:coverage`、および変更に関係する検証（`node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh`）を実行し、結果を示す。
+- 完了を報告する前に `npm run typecheck`、`npm run build`、`npm run test:coverage`、`npm run test:e2e`、および変更に関係する検証（`node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh`）を実行し、結果を示す。
 - PR を作る前に `ponytail-review` でセルフレビューする。
 - 「レビューして」と依頼されたら `change-review` スキルに従う。
 

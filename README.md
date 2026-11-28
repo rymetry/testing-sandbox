@@ -26,8 +26,9 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | `npm run build` | クライアントと Worker を `dist/` にビルド |
 | `npm run preview` | 本番ビルドをローカルの 3000 番で配信 |
 | `npm run typecheck` | `src/`（ブラウザ）、`worker/`（Workers ランタイム）、`tests/` を型チェック |
-| `npm test` | Vitest のテスト（`tests/`）を実行 |
+| `npm test` | Vitest のテスト（`tests/unit/`、`tests/integration/`）を実行 |
 | `npm run test:coverage` | テストを実行し、カバレッジの表を出す（`coverage/`） |
+| `npm run test:e2e` | ビルドした成果物を 3000 番で配信し、E2E テスト（`tests/e2e/`）を Chromium で実行（初回は `npx e2e-web install chromium` でブラウザを入れる。結果は `.e2e/`） |
 | `npm run deploy` | ビルドして Cloudflare Workers にデプロイ（事前に `npx wrangler login` が 1 回必要） |
 
 ## 画面（テストから見た仕様）
@@ -176,6 +177,8 @@ vite.config.ts          Vite と @cloudflare/vite-plugin（Worker が dev サー
 tests/unit/             純粋ロジックの Unit テスト（Vitest）
 tests/integration/      Worker API の Integration テスト（Vitest。空きポートで起動した実 Worker を HTTP 越しに叩く）
 vitest.config.ts        Vitest の設定（vite.config.ts を読まず、cloudflare plugin を使わない）
+tests/e2e/              主要な利用フローの E2E テスト（e2e。ビルドした成果物を Chromium で操作する）
+e2e.config.ts           e2e の設定（テストの場所と、テストの前に起動する npm run preview）
 AGENTS.md               開発・テスト契約保護・AI エージェント共通の運用ルール
 docs/architecture/      構成の正本（overview.md）
 ```

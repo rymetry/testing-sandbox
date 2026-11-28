@@ -1,6 +1,7 @@
 node_modules/
 dist/
 coverage/
+.e2e/
 .wrangler/
 .dev.vars
 .DS_Store
