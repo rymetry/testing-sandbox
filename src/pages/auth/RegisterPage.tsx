@@ -61,7 +61,8 @@ export function RegisterPage(): JSX.Element {
       return;
     }
 
-    const message = result?.data && 'error' in result.data ? result.data.error : 'Could not register';
+    const message =
+      result?.data && typeof result.data === 'object' && 'error' in result.data ? result.data.error : 'Could not register';
     setError(message);
   }
 

@@ -139,7 +139,7 @@ function LayoutForm({ layout, initialResult }: LayoutFormProps): JSX.Element {
     setSubmitting(true);
     try {
       const saved = await api.forms.submit(layout.id, trimmed).catch(() => null);
-      if (saved?.status === 201 && saved.data) {
+      if (saved?.status === 201 && saved.data?.values) {
         setResult(`Submitted: ${summarize(saved.data.values)}`);
         setValues(createInitialValues(layout));
       } else {

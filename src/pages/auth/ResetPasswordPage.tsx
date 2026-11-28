@@ -50,7 +50,10 @@ export function ResetPasswordPage(): JSX.Element {
       return;
     }
 
-    const message = response?.data && 'error' in response.data ? response.data.error : 'Could not change the password';
+    const message =
+      response?.data && typeof response.data === 'object' && 'error' in response.data
+        ? response.data.error
+        : 'Could not change the password';
     setError(message);
   }
 
