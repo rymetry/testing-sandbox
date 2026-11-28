@@ -28,7 +28,7 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | `npm run typecheck` | `src/`（ブラウザ）、`worker/`（Workers ランタイム）、`tests/` を型チェック |
 | `npm test` | Vitest のテスト（`tests/unit/`、`tests/integration/`）を実行 |
 | `npm run test:coverage` | Unit をカバレッジ付きで実行して表を出し（`coverage/`）、続けて Integration をカバレッジなしで実行する |
-| `npm run test:e2e` | ビルドした成果物を E2E 専用の 4173 番で配信し（既に何かが応答していれば失敗する）、E2E テスト（`tests/e2e/`）を Chromium で実行（初回は `npx e2e-web install chromium` でブラウザを入れる。結果は `.e2e/`） |
+| `npm run test:e2e` | ビルドした成果物を e2e が選んだ空きポート（`127.0.0.1`）で配信し（別の作業ツリーとは同時に実行できる）、E2E テスト（`tests/e2e/`）を Chromium で実行（初回は `npx e2e-web install chromium` でブラウザを入れる。結果は `.e2e/`） |
 | `npm run deploy` | ビルドして Cloudflare Workers にデプロイ（事前に `npx wrangler login` が 1 回必要） |
 
 ## 画面（テストから見た仕様）
