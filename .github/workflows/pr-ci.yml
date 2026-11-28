@@ -43,6 +43,9 @@ jobs:
     name: e2e
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # e2e の CLI は匿名の利用状況を既定で外部へ送るので、ブラウザの install を含むジョブ全体で止める。
+    env:
+      E2E_TELEMETRY_DISABLED: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
