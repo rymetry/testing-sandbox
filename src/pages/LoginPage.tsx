@@ -6,7 +6,7 @@ import { useDocumentTitle } from '../ui/PageLayout';
 
 export function LoginPage(): JSX.Element {
   useDocumentTitle('Sign in');
-  const { refreshAuth } = useAuth();
+  const { completeSignIn } = useAuth();
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -30,7 +30,7 @@ export function LoginPage(): JSX.Element {
     if (!mountedRef.current) return;
     setSubmitting(false);
     if (result?.status === 200) {
-      await refreshAuth();
+      await completeSignIn(result.data);
       if (!mountedRef.current) return;
       void navigate('/todos');
       return;

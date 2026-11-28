@@ -6,7 +6,7 @@ import { PageLayout } from '../../ui/PageLayout';
 
 /** このセッション限定のアカウントを作成し、そのままサインインする画面。 */
 export function RegisterPage(): JSX.Element {
-  const { refreshAuth } = useAuth();
+  const { completeSignIn } = useAuth();
   const navigate = useNavigate();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -55,7 +55,7 @@ export function RegisterPage(): JSX.Element {
     setSubmitting(false);
 
     if (result?.status === 201) {
-      await refreshAuth();
+      await completeSignIn(result.data);
       if (!mountedRef.current) return;
       void navigate('/todos');
       return;
