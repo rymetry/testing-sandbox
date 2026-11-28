@@ -7,7 +7,7 @@
 - Dev server: `npm run dev`（`http://localhost:3000`、Vite と Cloudflare Worker が同時に起動）
 - Typecheck: `npm run typecheck`（`src/`・`worker/`・`tests/` を型チェック）
 - Build: `npm run build`（クライアントと Worker を `dist/` にビルド）
-- Tests: `npm test`（Vitest、`tests/unit/`・`tests/integration/`）。カバレッジの表も出すときは `npm run test:coverage`
+- Tests: `npm test`（Vitest、`tests/unit/`・`tests/integration/`）。カバレッジ（Unit のみ）の表も出すときは `npm run test:coverage`
 - E2E tests: `npm run test:e2e`（ビルドして `npm run preview` を 3000 番で起動し、`tests/e2e/` を Chromium で実行。3000 番で既にサーバーが動いていれば、ビルドではなくそれに対して実行する）
 - Policy tests: `node --test scripts/dependabot-policy.test.mjs`
 - UI contract tests: `node --test scripts/ui-contract.test.mjs`

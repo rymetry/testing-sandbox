@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { SEED_USERS } from '../../worker/seed';
-import { client, expectJson } from './client';
+import { SEED_CONTACTS, SEED_USERS } from '../../worker/seed';
+import { baseUrl, client, expectJson } from './client';
 
 const alice = SEED_USERS.alice!;
 
@@ -54,6 +54,30 @@ describe('POST /api/reset', () => {
       done: false,
       createdAt: expect.any(Number),
     });
+  });
+
+  it('reseeds the contacts and clears saved form submissions and uploaded files', async () => {
+    const sid = crypto.randomUUID();
+    const api = client(sid);
+    expect((await api('DELETE', '/api/contacts/1')).status).toBe(204);
+    expect((await api('POST', '/api/forms/inline', { values: { name: 'Ada', remember: true } })).status).toBe(201);
+    const upload = new FormData();
+    upload.append('file', new Blob(['hello'], { type: 'text/plain' }), 'notes.txt');
+    const uploaded = await fetch(new URL('/api/files', baseUrl), { method: 'POST', headers: { 'X-Session-Id': sid }, body: upload });
+    expect(uploaded.status).toBe(201);
+    expect(((await (await api('GET', '/api/contacts')).json()) as unknown[]).length).toBe(SEED_CONTACTS.length - 1);
+    expect(((await (await api('GET', '/api/forms')).json()) as unknown[]).length).toBe(1);
+    expect(((await (await api('GET', '/api/files')).json()) as unknown[]).length).toBe(1);
+
+    expect((await api('POST', '/api/reset')).status).toBe(204);
+
+    await expectJson(
+      await api('GET', '/api/contacts'),
+      200,
+      SEED_CONTACTS.map((contact, index) => ({ id: index + 1, ...contact })),
+    );
+    await expectJson(await api('GET', '/api/forms'), 200, []);
+    await expectJson(await api('GET', '/api/files'), 200, []);
   });
 
   it('resets only the calling session', async () => {

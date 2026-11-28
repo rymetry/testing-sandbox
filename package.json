@@ -11,7 +11,7 @@
     "deploy": "vite build && wrangler deploy",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.test.json",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
+    "test:coverage": "vitest run --project unit --coverage && vitest run --project integration",
     "test:e2e": "vite build && E2E_TELEMETRY_DISABLED=1 e2e run"
   },
   "devDependencies": {

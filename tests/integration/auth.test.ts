@@ -62,6 +62,22 @@ describe('POST /api/register', () => {
     expect(await currentUser(api)).toBeNull();
   });
 
+  it('accepts digits and underscores in the username', async () => {
+    const api = client();
+    await expectJson(await api('POST', '/api/register', registration('bob_42')), 201, { username: 'bob_42' });
+  });
+
+  it.each([
+    ['an empty full name', { ...registration('bob'), fullName: '' }, 'Full name is required'],
+    ['an email without @', registration('bob', { email: 'bob.example.com' }), 'Email must contain @'],
+    ['an uppercase letter in the username', registration('Bob'), 'Username must be 3-20 characters: a-z, 0-9, _'],
+    ['a hyphen in the username', registration('bob-b'), 'Username must be 3-20 characters: a-z, 0-9, _'],
+  ])('rejects %s with 400 and stays signed out', async (_label, body, error) => {
+    const api = client();
+    await expectJson(await api('POST', '/api/register', body), 400, { error });
+    expect(await currentUser(api)).toBeNull();
+  });
+
   it('accepts an 8-character password', async () => {
     const api = client();
     await expectJson(await api('POST', '/api/register', registration('bob', { password: '8chars!!' })), 201, {
