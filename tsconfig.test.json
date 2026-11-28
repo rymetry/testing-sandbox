@@ -1,7 +1,5 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": {
-    "types": ["@cloudflare/workers-types"]
-  },
-  "include": ["tests", "vitest.config.ts", "worker/env.d.ts"]
+  "include": ["tests", "vitest.config.ts"],
+  "exclude": ["tests/unit/worker"]
 }

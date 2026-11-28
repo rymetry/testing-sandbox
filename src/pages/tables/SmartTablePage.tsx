@@ -3,14 +3,9 @@ import { flushSync } from 'react-dom';
 import { api } from '../../api';
 import type { Contact, ContactInput } from '../../types';
 import { PageLayout } from '../../ui/PageLayout';
+import { COLUMNS, computeVisibleContacts, type Key, type SortState } from './contact-table';
 
-type Key = keyof Contact;
 type Editing = { kind: 'none' } | { kind: 'new' } | { kind: 'row'; id: number };
-
-interface SortState {
-  key: Key;
-  direction: 'ascending' | 'descending';
-}
 
 interface DraftContact {
   firstName: string;
@@ -20,42 +15,10 @@ interface DraftContact {
   age: string;
 }
 
-const COLUMNS: { key: Key; label: string; numeric?: boolean }[] = [
-  { key: 'id', label: 'ID', numeric: true },
-  { key: 'firstName', label: 'First name' },
-  { key: 'lastName', label: 'Last name' },
-  { key: 'username', label: 'Username' },
-  { key: 'email', label: 'Email' },
-  { key: 'age', label: 'Age', numeric: true },
-];
 const PAGE_SIZE = 10;
 
 function emptyDraft(): DraftContact {
   return { firstName: '', lastName: '', username: '', email: '', age: '' };
-}
-
-export function computeVisibleContacts(
-  contacts: Contact[],
-  filters: Partial<Record<Key, string>>,
-  sort: SortState | null,
-): Contact[] {
-  let rows = contacts.filter((contact) =>
-    COLUMNS.every((column) => {
-      const wanted = (filters[column.key] ?? '').toLowerCase();
-      return !wanted || String(contact[column.key]).toLowerCase().includes(wanted);
-    }),
-  );
-  if (sort) {
-    const { key, direction } = sort;
-    const sign = direction === 'ascending' ? 1 : -1;
-    rows = [...rows].sort((a, b) => {
-      const left = a[key];
-      const right = b[key];
-      if (typeof left === 'number' && typeof right === 'number') return (left - right) * sign;
-      return String(left).localeCompare(String(right)) * sign;
-    });
-  }
-  return rows;
 }
 
 interface EditorRowProps {
