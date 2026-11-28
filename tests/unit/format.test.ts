@@ -13,9 +13,13 @@ describe('formatSize', () => {
     expect(formatSize(bytes)).toBe(expected);
   });
 
-  it('keeps one byte below 1 MB in KB', () => {
-    // 数値は丸めで "1024 KB" になる。その表示の是非は決めていないので、単位だけを固定する。
-    expect(formatSize(1048575)).toMatch(/^\d+ KB$/);
+  it.each([
+    [1048063, '1023 KB'],
+    [1048064, '1.0 MB'],
+    [1048575, '1.0 MB'],
+    [1048576, '1.0 MB'],
+  ])('switches to MB from the first value that rounds to 1024 KB: %i bytes as %s', (bytes, expected) => {
+    expect(formatSize(bytes)).toBe(expected);
   });
 });
 

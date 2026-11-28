@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeVisibleContacts } from '../../src/pages/tables/SmartTablePage';
+import { computeVisibleContacts } from '../../src/pages/tables/contact-table';
 import type { Contact } from '../../src/types';
 
 const contacts: Contact[] = [

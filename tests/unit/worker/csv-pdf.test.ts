@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { contactsCsv } from '../../worker/api/contacts';
-import { simplePdf } from '../../worker/pdf';
-import type { Contact } from '../../worker/types';
+import { contactsCsv } from '../../../worker/api/contacts';
+import { simplePdf } from '../../../worker/pdf';
+import type { Contact } from '../../../worker/types';
 
 describe('contactsCsv', () => {
   it('writes the header and one line per contact, ending with a newline', () => {

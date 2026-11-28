@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validate } from '../../src/pages/forms/LayoutsPage';
+import { validate } from '../../src/pages/forms/form-layout';
 
 type Layout = Parameters<typeof validate>[0];
 

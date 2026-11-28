@@ -12,7 +12,7 @@
 
 ## 起動する
 
-Node.js 24 以上が必要です。
+Node.js 24.8 以上が必要です。
 
 ```bash
 npm install
@@ -27,8 +27,8 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | `npm run preview` | 本番ビルドをローカルの 3000 番で配信 |
 | `npm run typecheck` | `src/`（ブラウザ）、`worker/`（Workers ランタイム）、`tests/` を型チェック |
 | `npm test` | Vitest のテスト（`tests/unit/`、`tests/integration/`）を実行 |
-| `npm run test:coverage` | テストを実行し、カバレッジの表を出す（`coverage/`） |
-| `npm run test:e2e` | ビルドした成果物を 3000 番で配信し、E2E テスト（`tests/e2e/`）を Chromium で実行（初回は `npx e2e-web install chromium` でブラウザを入れる。結果は `.e2e/`） |
+| `npm run test:coverage` | Unit をカバレッジ付きで実行して表を出し（`coverage/`）、続けて Integration をカバレッジなしで実行する |
+| `npm run test:e2e` | ビルドした成果物を E2E 専用の 4173 番で配信し（既に何かが応答していれば失敗する）、E2E テスト（`tests/e2e/`）を Chromium で実行（初回は `npx e2e-web install chromium` でブラウザを入れる。結果は `.e2e/`） |
 | `npm run deploy` | ビルドして Cloudflare Workers にデプロイ（事前に `npx wrangler login` が 1 回必要） |
 
 ## 画面（テストから見た仕様）
