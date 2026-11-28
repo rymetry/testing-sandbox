@@ -27,7 +27,7 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | `npm run preview` | 本番ビルドをローカルの 3000 番で配信 |
 | `npm run typecheck` | `src/`（ブラウザ）、`worker/`（Workers ランタイム）、`tests/` を型チェック |
 | `npm test` | Vitest のテスト（`tests/`）を実行 |
-| `npm run test:coverage` | テストを実行し、カバレッジの表を出す（`coverage/`） |
+| `npm run test:coverage` | Unit をカバレッジ付きで実行して表を出し（`coverage/`）、続けて Integration をカバレッジなしで実行する |
 | `npm run deploy` | ビルドして Cloudflare Workers にデプロイ（事前に `npx wrangler login` が 1 回必要） |
 
 ## 画面（テストから見た仕様）
@@ -174,6 +174,7 @@ worker/seed.ts, pdf.ts  シードデータと、依存無しの 1 ページ PDF 
 wrangler.jsonc          Worker の設定。SPA 用のアセット配信、run_worker_first、Durable Object のバインディング
 vite.config.ts          Vite と @cloudflare/vite-plugin（Worker が dev サーバーの中で動く）
 tests/unit/             純粋ロジックの Unit テスト（Vitest）
+tests/integration/      Worker API の Integration テスト（Vitest。空きポートで起動した実 Worker を HTTP 越しに叩く）
 vitest.config.ts        Vitest の設定（vite.config.ts を読まず、cloudflare plugin を使わない）
 AGENTS.md               開発・テスト契約保護・AI エージェント共通の運用ルール
 docs/architecture/      構成の正本（overview.md）
