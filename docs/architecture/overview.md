@@ -36,7 +36,7 @@
 | CI・ガバナンス | `scripts/`, `.agents/hooks/`, `.github/workflows/` | `scripts/dependabot-policy.mjs`, `.agents/hooks/` | Dependabot 自動マージ判定、UI 契約・WCAG コントラスト検証、force push 防止、コンフリクトマーカー検出 | なし |
 
 **守り方**：
-- `npm run typecheck` が `tsconfig.json`（ブラウザ DOM 型・`react-jsx`・`erasableSyntaxOnly`）と `tsconfig.worker.json`（Workers 型）を独立して検証し（テストは `tsconfig.test.json`）、クライアントから Workers 専用 API への依存、Worker への React 混入、および Node.js Type Stripping 非対応構文の混入を防ぐ。
+- `npm run typecheck` が `tsconfig.json`（ブラウザ DOM 型・`react-jsx`・`erasableSyntaxOnly`）と `tsconfig.worker.json`（Workers 型）を独立して検証し（テストは `tsconfig.test.json`（DOM 型）で、Worker のコードを import する Unit テストだけは `tests/unit/worker/` に置いて `tsconfig.worker.json` で検証する）、クライアントから Workers 専用 API への依存、Worker への React 混入、および Node.js Type Stripping 非対応構文の混入を防ぐ。
 - `node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh` を PR CI（`.github/workflows/pr-ci.yml`）で毎回実行する。`scripts/ui-contract.test.mjs` が `MAIN_LINKS` 順序・ラベル・パス、全ナビゲーションリンク間の部分一致衝突、共通シェル（`src/shell/` 再帰走査＋`src/auth.tsx`＋`index.html`）への禁止ロール・外部 UI 部品・生 HTML 注入の非混入、`src/styles/tokens.css` の WCAG AA / 1.4.11 コントラスト比・トークン網羅性・Dark 2 ブロック整合性を自動で守る。
 - `npm run test:coverage`（Vitest）を PR CI で毎回実行し、カバレッジ（V8、閾値なし）の表をジョブのサマリーに出す。数字に入るのは Unit が同じプロセスで実行したコードだけで、Worker の API ハンドラや画面は Unit の対象外なので、全体の割合は低く出る。
 - 静的ガードでは捕まえられない箇所（`src/shell/`・`src/auth.tsx` 外に置かれた共通ラッパー部品、DOM 参照経由の間接的な属性操作、実 CSS で `CONTRAST_PAIRS` 未登録の既存トークン同士を組み合わせた新規前景/背景ペアと `CONTRAST_PAIRS` 追記漏れ、`src/styles/tokens.css` 外の直書き色、`opacity` 合成、各ページの `README.md` 個別契約、`src/pages/UnnamedPage.tsx` の無名仕様維持、`src/` から `worker/api/` 等への直接参照）は、`change-review` スキルの「UI・アクセシビリティ契約」観点と `README.md` 照合で守る。
