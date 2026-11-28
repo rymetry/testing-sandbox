@@ -1124,6 +1124,27 @@ test('rejects a README leaf package update whose new lock entry is outside the n
   }
 });
 
+// リーフはロックの完全一致の検査が新しいエントリーの値を写して比べ、npm にも照会しないので、版と integrity はここでしか確かめない。
+test('rejects a README leaf package update whose new lock entry has another version, the old integrity, or a non-string integrity', () => {
+  const leaves = readmeLeafPackages();
+  assert.ok(leaves.length > 0);
+  for (const name of leaves) {
+    const versions = { name, from: '1.2.3', to: '1.2.4' };
+    assert.deepEqual(checkDependencies(updateFixture(versions)), [versions], name);
+    const key = `node_modules/${name}`;
+    for (const [label, mutate] of Object.entries({
+      // resolved は package.json の新しい版の URL のままにし、版の食い違いだけで拒否されるようにする。
+      'version other than package.json': (entry) => { entry.version = '1.2.9'; },
+      'integrity of the old version': (entry, oldEntry) => { entry.integrity = oldEntry.integrity; },
+      'integrity wrapped in an array': (entry) => { entry.integrity = [entry.integrity]; },
+    })) {
+      const fixture = updateFixture(versions);
+      mutate(fixture.nextLock.packages[key], fixture.previousLock.packages[key]);
+      assert.throws(() => checkDependencies(fixture), { message: '新しいnpmロックエントリーを確認できません' }, `${name}: ${label}`);
+    }
+  }
+});
+
 test('formatSummaryCode sanitizes newlines, HTML/Markdown, backticks, and empty errors into a single-line code span', () => {
   assert.equal(formatSummaryCode('単純な理由'), '`単純な理由`');
   assert.equal(formatSummaryCode('line1\nline2\r\nline3\tindent'), '`line1 line2 line3 indent`');
