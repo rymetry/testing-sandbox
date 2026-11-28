@@ -85,8 +85,8 @@ export function AuthProvider({ children }: { children: ReactNode }): JSX.Element
   );
 
   // 失敗したら reject し、サインイン済みの表示はそのまま残す（サーバー側でサインアウトできたか分からないため）。
+  // 世代番号は成功時の clearAuth で進める。先に進めると、失敗しても読み込み中のページには未サインインと伝わってしまう。
   const logout = useCallback(async (): Promise<void> => {
-    invalidateAuth();
     const result = await api.logout();
     if (result.status !== 204) {
       throw new Error(`POST /api/logout failed with status ${result.status}`);
