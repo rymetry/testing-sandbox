@@ -67,9 +67,12 @@ export function AuthProvider({ children }: { children: ReactNode }): JSX.Element
   // サインインや登録の成功直後に呼ぶ。サインイン自体は成功しているので、/api/me の確認に失敗したら成功応答の username で表示する。
   const completeSignIn = useCallback(
     async (signInResponse: unknown): Promise<void> => {
+      const generation = authGeneration;
       try {
         await refreshAuth();
       } catch {
+        // 確認を待つ間にサインアウトやセッションのリセットがあったら、その結果を上書きしない。
+        if (generation !== authGeneration) return;
         const username =
           typeof signInResponse === 'object' && signInResponse !== null && 'username' in signInResponse
             ? signInResponse.username
