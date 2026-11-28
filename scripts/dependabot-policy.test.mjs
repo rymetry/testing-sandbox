@@ -353,7 +353,9 @@ test('allows pre-existing allowlisted install scripts (workerd, esbuild, fsevent
   assert.throws(() => checkDependencies(newlyAdded), /インストールスクリプト/);
 });
 
-test('counts an install script as pre-existing only when the base lock already had it at that path', () => {
+// 既存かどうかはパスではなく名前で見る。別のパスへの新しい版も通ることは、上のテストで固定している。
+test('counts an install script as pre-existing only when the base lock has it on a package of that name in the graph the updated tool reached before the update', () => {
+  // PR 側のロックにだけスクリプトがあるなら、既存とは扱わない。
   const updatedInPlace = (scriptBefore) => {
     const fixture = updateFixture({ name: 'wrangler', from: '4.155.0', to: '4.162.0' });
     fixture.previousLock.packages['node_modules/wrangler'].dependencies = { esbuild: '0.28.2' };
@@ -365,6 +367,26 @@ test('counts an install script as pre-existing only when the base lock already h
   assert.deepEqual(changedNames(updatedInPlace(true)), ['wrangler']);
   assert.throws(() => checkDependencies(updatedInPlace(false)),
     { message: 'npmレジストリ外・不明なパッケージまたは新規のインストールスクリプト: node_modules/esbuild' });
+
+  // 更新前の最上位の esbuild にスクリプトがあり、更新後の wrangler は範囲指定でそれに届き、
+  // 新しい helper の下にネストしたスクリプト付きの esbuild も要求する。更新後のグラフで届くだけでは既存と扱わない。
+  const reachedAfterUpdate = (reachedBefore) => {
+    const fixture = updateFixture({ name: 'wrangler', from: '4.155.0', to: '4.162.0' });
+    for (const lock of [fixture.previousLock, fixture.nextLock]) {
+      lock.packages[''].dependencies = { 'other-tool': '1.0.0' };
+      lock.packages['node_modules/other-tool'] = packageEntry('other-tool', '1.0.0', { dependencies: { esbuild: '0.28.2' } });
+      lock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.2', { hasInstallScript: true });
+    }
+    if (reachedBefore) fixture.previousLock.packages['node_modules/wrangler'].dependencies = { esbuild: '^0.28.0' };
+    const packages = fixture.nextLock.packages;
+    packages['node_modules/wrangler'].dependencies = { esbuild: '^0.28.0', helper: '1.0.0' };
+    packages['node_modules/helper'] = packageEntry('helper', '1.0.0', { dependencies: { esbuild: '0.28.3' } });
+    packages['node_modules/helper/node_modules/esbuild'] = packageEntry('esbuild', '0.28.3', { hasInstallScript: true });
+    return fixture;
+  };
+  assert.deepEqual(changedNames(reachedAfterUpdate(true)), ['wrangler']);
+  assert.throws(() => checkDependencies(reachedAfterUpdate(false)),
+    { message: 'npmレジストリ外・不明なパッケージまたは新規のインストールスクリプト: node_modules/helper/node_modules/esbuild' });
 });
 
 test('enforces the 200 changed lockfile entries boundary (allows >40 and 200, rejects 201)', () => {
@@ -441,7 +463,7 @@ test('resolves a dependency only when its name is in npm form', () => {
   }
 });
 
-test('rejects a reachable entry whose version or integrity is not in npm form', () => {
+test('rejects a changed reachable entry whose version or integrity is not in npm form', () => {
   const digest = integrity('helper').slice('sha512-'.length, -'=='.length);
   const helper = (fields) => withAddedDependency('helper', '^1.0.0', packageEntry('helper', '1.2.3', { integrity: integrity('helper'), ...fields }));
   assert.equal(digest.length, 86);
@@ -818,6 +840,18 @@ test('rejects transitive entries with inBundle, link, or mismatched name while a
   }
 });
 
+// npm はロックの hasInstallScript を真偽として読むので、true 以外の真値もスクリプトありとして拒否する。link と inBundle も同じく真偽で見る。
+test('rejects a newly added transitive entry whose hasInstallScript, link, or inBundle is a truthy non-boolean, or whose name is a truthy non-string', () => {
+  const helper = (fields) => withAddedDependency('helper', '1.0.0', packageEntry('helper', '1.0.0', fields));
+  assert.deepEqual(changedNames(helper({ name: 'helper', hasInstallScript: false, link: false, inBundle: false })), ['wrangler']);
+  for (const fields of [
+    { hasInstallScript: 1 }, { hasInstallScript: 'true' }, { link: 1 }, { inBundle: 1 }, { name: 1 }, { name: ['helper'] },
+  ]) {
+    assert.throws(() => checkDependencies(helper(fields)),
+      { message: 'npmレジストリ外・不明なパッケージまたは新規のインストールスクリプト: node_modules/helper' }, JSON.stringify(fields));
+  }
+});
+
 test('rejects top-level lockfile metadata or root entry tampering on graph tool updates', () => {
   for (const [label, mutate] of Object.entries({
     'top-level metadata': (f) => { f.nextLock.name = 'tampered'; },
@@ -865,6 +899,11 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
     optionalDependencies: (p) => { p.optionalDependencies = { '@rolldown/binding-linux-x64-gnu': '9.9.9' }; },
     peerDependencies: (p) => { p.peerDependencies = { vite: '^7.0.0' }; },
     peerDependenciesMeta: (p) => { p.peerDependenciesMeta = { vite: { optional: false } }; },
+    // ロックが公開版の依存フィールドを省いたり、一部のキーだけを持ったりしても一致とは扱わない。
+    'dependencies the lock omits': (p) => { p.dependencies = { 'rolldown-helper': '1.0.0' }; },
+    'optionalDependencies key the lock omits': (p) => {
+      p.optionalDependencies = { ...p.optionalDependencies, '@rolldown/binding-darwin-arm64': '1.2.16' };
+    },
     'unexpected preinstall script': (p) => { p.scripts = { preinstall: 'echo pwn' }; },
     'unexpected install script': (p) => { p.scripts = { install: 'echo pwn' }; },
     'unexpected gypfile': (p) => { p.gypfile = true; },
@@ -875,7 +914,7 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
     'boolean true bundledDependencies': (p) => { p.bundledDependencies = true; },
   })) {
     await assert.rejects(() => checkRegistry({ ...fixture, changes }, withRolldownOverride(mutatePublished)),
-      /一致しません/, `expected checkRegistry rejection for ${label}`);
+      { message: 'ロックと公開npmメタデータが一致しません: rolldown@1.2.16' }, `expected checkRegistry rejection for ${label}`);
   }
 
   // ロックファイルの hasInstallScript: true が、公開メタデータのインストール指標と一致しなければならないことを確認する。
@@ -910,8 +949,15 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
     await checkRegistry({ ...installFixture, changes: installChanges }, installNpm(matchingIndicator));
   }
 
+  const installMismatch = { message: 'ロックと公開npmメタデータが一致しません: esbuild@0.28.3' };
   await assert.rejects(() => checkRegistry({ ...installFixture, changes: installChanges }, installNpm({ scripts: {} })),
-    /一致しません/);
+    installMismatch);
+
+  // ロックの hasInstallScript は真偽として読む。true 以外の真値も、スクリプトのある公開版とだけ一致する。
+  installFixture.nextLock.packages['node_modules/esbuild'].hasInstallScript = 1;
+  const truthyChanges = checkDependencies(installFixture);
+  await checkRegistry({ ...installFixture, changes: truthyChanges }, installNpm({ scripts: { postinstall: 'node install.js' } }));
+  await assert.rejects(() => checkRegistry({ ...installFixture, changes: truthyChanges }, installNpm({})), installMismatch);
 });
 
 // updateFixture に、同じ PR で上がる開発依存をもう 1 件足す。
@@ -1297,14 +1343,23 @@ test('limits a README leaf package update to its own lock entry and never querie
   }
 });
 
-test('rejects a README leaf package update whose new lock entry is outside the npm registry or not sha512', () => {
+// リーフは npm に照会しないので、tarball の素性は resolved をそのパッケージ・その版の npm の URL と比べる検査でしか確かめない。
+test('rejects a README leaf package update whose new lock entry resolves to anything but the npm tarball of that package and version, or is not sha512', () => {
   const leaves = readmeLeafPackages();
   assert.ok(leaves.length > 0);
   for (const name of leaves) {
     const versions = { name, from: '1.2.3', to: '1.2.4' };
     assert.deepEqual(checkDependencies(updateFixture(versions)), [versions], name);
+    const file = name.split('/').at(-1);
     for (const [label, fields] of Object.entries({
-      'external tarball': { resolved: `https://attacker.example/${name}/-/${name.split('/').at(-1)}-1.2.4.tgz` },
+      'external tarball': { resolved: `https://attacker.example/${name}/-/${file}-1.2.4.tgz` },
+      'another package on npm': { resolved: 'https://registry.npmjs.org/evil-pkg/-/evil-pkg-9.9.9.tgz' },
+      'another version of the same package on npm': { resolved: `https://registry.npmjs.org/${name}/-/${file}-1.2.3.tgz` },
+      'another package of the same version on npm': { resolved: 'https://registry.npmjs.org/evil-pkg/-/evil-pkg-1.2.4.tgz' },
+      ...(name.startsWith('@') ? {
+        'another scope with the same file name': { resolved: `https://registry.npmjs.org/@evil/${file}/-/${file}-1.2.4.tgz` },
+        'the same package path with another file name': { resolved: `https://registry.npmjs.org/${name}/-/evil-1.2.4.tgz` },
+      } : {}),
       'sha1 integrity': { integrity: `sha1-${Buffer.alloc(20, 'after').toString('base64')}` },
     })) {
       const fixture = updateFixture(versions);
