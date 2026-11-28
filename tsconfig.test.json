@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
-  "include": ["tests", "vitest.config.ts"],
+  "include": ["tests", "vitest.config.ts", "e2e.config.ts"],
   "exclude": ["tests/unit/worker"]
 }

@@ -22,7 +22,7 @@ description: 変更(ブランチ・PR・未コミットの差分)を複数の観
 | 担当 | 呼ぶ条件 | 確認すること |
 | --- | --- | --- |
 | `code-reviewer` | 必須(文書だけ、エージェントへの指示だけの変更を除く) | 変更前の呼び出し元と受け入れ条件を照合し、どの入力・操作で不具合が起きるかを示す。`ponytail-review` の観点で、なくても受け入れ条件を満たす行・抽象化・依存も挙げる。 |
-| `pr-test-analyzer` | 必須(同上) | 重要な動作を壊したときに既存テスト(`scripts/*.test.mjs` や `.agents/hooks/self-test.sh`)または手動確認手順で検出できるかを確認する。 |
+| `pr-test-analyzer` | 必須(同上) | 重要な動作を壊したときに既存テスト(`tests/` の Vitest と e2e、`scripts/*.test.mjs`、`.agents/hooks/self-test.sh`)または手動確認手順で検出できるかを確認する。 |
 | `silent-failure-hunter` | 例外・失敗結果の扱い、データストアや外部 API の呼び出しに触れる変更 | 例外、失敗結果、部分的な成功を追い、失敗を見落とす経路や復旧を妨げる箇所を確認する。 |
 | `comment-analyzer` | 文書、運用手順、コード内のコメントを変える変更 | コメントや手順を現在の実装と照合し、読者を誤った操作・判断へ導く箇所を挙げる。 |
 | `type-design-analyzer` | 型、スキーマ、データストアの定義を追加・変更する変更 | 型と呼び出し元を照合し、本来許されない状態や値が通る箇所を確認する。 |
@@ -49,4 +49,4 @@ description: 変更(ブランチ・PR・未コミットの差分)を複数の観
 
 ## 5. 修正した後
 
-`npm run typecheck`、`npm run build`、`npm run test:coverage`、`node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh` をすべて通す。PR 本文には修正内容と検証結果を書き、引き継ぎは、元の PR・判断理由・次に確認する条件が分かる形で後続の Issue に残す。
+`npm run typecheck`、`npm run build`、`npm run test:coverage`、`npm run test:e2e`、`node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh` をすべて通す。PR 本文には修正内容と検証結果を書き、引き継ぎは、元の PR・判断理由・次に確認する条件が分かる形で後続の Issue に残す。
