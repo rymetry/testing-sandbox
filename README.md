@@ -27,7 +27,7 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | `npm run preview` | 本番ビルドをローカルの 3000 番で配信 |
 | `npm run typecheck` | `src/`（ブラウザ）、`worker/`（Workers ランタイム）、`tests/` を型チェック |
 | `npm test` | Vitest のテスト（`tests/`）を実行 |
-| `npm run test:coverage` | テストを実行し、カバレッジの表を出す（`coverage/`） |
+| `npm run test:coverage` | Unit をカバレッジ付きで実行して表を出し（`coverage/`）、続けて Integration をカバレッジなしで実行する |
 | `npm run deploy` | ビルドして Cloudflare Workers にデプロイ（事前に `npx wrangler login` が 1 回必要） |
 
 ## 画面（テストから見た仕様）
