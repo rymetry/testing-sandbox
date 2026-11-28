@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import pkg from '../../package.json';
+import { SEED_USERS } from '../../worker/seed';
 import { baseUrl, client } from './client';
 
 /** 新しく発行された cookie が 1 つだけで、README の属性を持つことを確かめ、その sid を返す。属性の順序は問わない。 */
@@ -127,7 +128,7 @@ describe('session isolation', () => {
     const first = client();
     const second = client();
     await first('POST', '/api/todos', { title: 'First session todo' });
-    expect((await first('POST', '/api/login', { username: 'alice', password: 'password123' })).status).toBe(200);
+    expect((await first('POST', '/api/login', { username: 'alice', password: SEED_USERS.alice!.password })).status).toBe(200);
 
     expect(await todoTitles(await second('GET', '/api/todos'))).toEqual([]);
     expect(await (await second('GET', '/api/me')).json()).toEqual({ username: null });
