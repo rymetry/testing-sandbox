@@ -41,8 +41,8 @@ export function BoardPage(): JSX.Element | null {
   if (!loaded) return null;
 
   const moveCard = async (id: number, column: ColumnId, position?: number): Promise<void> => {
-    const result = await api.board.moveCard(id, position === undefined ? { column } : { column, position });
-    if (result.status === 200 && Array.isArray(result.data?.cards)) {
+    const result = await api.board.moveCard(id, position === undefined ? { column } : { column, position }).catch(() => null);
+    if (result?.status === 200 && Array.isArray(result.data?.cards)) {
       // 応答は全カードの一覧なので、初回取得の失敗もここで解消する。
       setCards(result.data.cards);
       setLoadFailed(false);
@@ -53,9 +53,10 @@ export function BoardPage(): JSX.Element | null {
   };
 
   const handleDeleteCard = async (id: number): Promise<void> => {
-    const result = await api.board.removeCard(id);
-    if (result.status === 204) {
+    const result = await api.board.removeCard(id).catch(() => null);
+    if (result?.status === 204) {
       setCards((prev) => prev.filter((card) => card.id !== id));
+      setError(null);
     } else {
       setError('Could not delete the card');
     }
@@ -86,23 +87,22 @@ export function BoardPage(): JSX.Element | null {
       titleInputRef.current?.focus();
       return;
     }
+    const form = event.currentTarget;
     addingRef.current = true;
     setAdding(true);
-    try {
-      const result = await api.board.addCard(title, newColumn);
-      if (result.status === 201 && result.data) {
-        const added = result.data;
-        setCards((prev) => [...prev, added]);
-        setNewTitle('');
-        setError(null);
-      } else {
-        setError('Could not add the card');
-      }
-    } finally {
-      addingRef.current = false;
-      setAdding(false);
+    const result = await api.board.addCard(title, newColumn).catch(() => null);
+    addingRef.current = false;
+    setAdding(false);
+    if (result?.status === 201 && result.data) {
+      const added = result.data;
+      setCards((prev) => [...prev, added]);
+      setNewTitle('');
+      setError(null);
+    } else {
+      setError('Could not add the card');
     }
-    titleInputRef.current?.focus();
+    // 通信中にフォーカスをフォームの外へ移していたら奪わない。
+    if (form.contains(document.activeElement) || document.activeElement === document.body) titleInputRef.current?.focus();
   };
 
   return (

@@ -43,16 +43,18 @@ export function RegisterPage(): JSX.Element {
     }
 
     setSubmitting(true);
-    const result = await api.register({
-      fullName: fullName.trim(),
-      email: email.trim(),
-      username: username.trim(),
-      password,
-    });
+    const result = await api
+      .register({
+        fullName: fullName.trim(),
+        email: email.trim(),
+        username: username.trim(),
+        password,
+      })
+      .catch(() => null);
     if (!mountedRef.current) return;
     setSubmitting(false);
 
-    if (result.status === 201) {
+    if (result?.status === 201) {
       // 登録とサインインは成功しているので /api/me の確認に失敗しても先へ進む。古い利用者名を出し続けないよう表示は未サインインに戻す。
       await refreshAuth().catch(clearAuth);
       if (!mountedRef.current) return;
@@ -60,8 +62,8 @@ export function RegisterPage(): JSX.Element {
       return;
     }
 
-    const message = result.data && 'error' in result.data ? result.data.error : 'Could not register';
-    setError(message);
+    const serverError = result?.data && typeof result.data === 'object' && 'error' in result.data ? result.data.error : null;
+    setError(typeof serverError === 'string' && serverError ? serverError : 'Could not register');
   }
 
   return (
