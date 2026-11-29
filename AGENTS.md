@@ -25,7 +25,7 @@
 
 このアプリは外部の E2E / UI テスト自動化スイートの「的」として使われる。以下の契約を意図なく壊してはならない。
 
-- `README.md` に定義された各画面の `role`、英語のアクセシブル名、`data-testid`、振る舞いを維持する。
+- [docs/ui-spec.md](docs/ui-spec.md) に定義された各画面の `role`、英語のアクセシブル名、`data-testid`、振る舞い、および [docs/api-spec.md](docs/api-spec.md) の API 契約を維持する。
 - サイドバーの `MAIN_LINKS`（Home / Todos / Billing / Slow page / Ambiguous page）の項目・順序・ラベルを維持する。新規リンク追加時も既存リンク名と部分一致衝突しない名称にする。
 - 共通シェル（サイドバー・トップバー・フッター）内に `status` / `region` / `dialog` ロールを置かない（ページ内の該当ロールをスコープ無しで指せる契約を守る）。
 - `src/pages/UnnamedPage.tsx` は意図的にアクセシブル名を欠落させた練習ページであり、アクセシビリティ改善と称して修正しない。

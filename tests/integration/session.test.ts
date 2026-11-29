@@ -3,7 +3,7 @@ import pkg from '../../package.json';
 import { SEED_USERS } from '../../worker/seed';
 import { baseUrl, client } from './client';
 
-/** 新しく発行された cookie が 1 つだけで、README の属性を持つことを確かめ、その sid を返す。属性の順序は問わない。 */
+/** 新しく発行された cookie が 1 つだけで、docs/api-spec.md の属性を持つことを確かめ、その sid を返す。属性の順序は問わない。 */
 function issuedSid(response: Response): string {
   const cookies = response.headers.getSetCookie();
   expect(cookies).toHaveLength(1);

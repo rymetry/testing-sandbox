@@ -14,6 +14,12 @@
 
 命名、コメント、テストなどのルールは [AGENTS.md](./AGENTS.md) にまとめています。人にも AI エージェントにも同じルールを適用します。
 
+仕様や構成を変更するときは、次の正本ドキュメントもあわせて確認・更新してください。
+
+- 画面仕様・UI テスト契約: [docs/ui-spec.md](./docs/ui-spec.md)
+- API・セッション仕様: [docs/api-spec.md](./docs/api-spec.md)
+- アーキテクチャ・構成: [docs/architecture/overview.md](./docs/architecture/overview.md)
+
 ## コミットメッセージ
 
 [Conventional Commits](https://www.conventionalcommits.org/) に従います。

@@ -960,8 +960,8 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
   await assert.rejects(() => checkRegistry({ ...installFixture, changes: truthyChanges }, installNpm({})), installMismatch);
 });
 
-// README が名前で挙げる、公開メタデータと照合する項目（対応環境と deprecated）。
-const readmeComparedFields = /(対応環境（.+?）との一致を照合します。非推奨の表示（.+?）)は、ロックにあるときだけ/;
+// docs/operations.md が名前で挙げる、公開メタデータと照合する項目（対応環境と deprecated）。
+const operationsDocComparedFields = /(対応環境（.+?）との一致を照合します。非推奨の表示（.+?）)は、ロックにあるときだけ/;
 
 // viteWithRolldown() の name のエントリーについて、ロック側と公開メタデータ側の field を別々に置き、checkRegistry まで通す
 // （undefined ならその側に field を持たせない）。prepare は、その前に更新後のロックへ入れておく変更。
@@ -1092,7 +1092,7 @@ test('compares engines, os, cpu, and libc of a changed lock entry, and deprecate
     cpu: [['x64'], ['arm64'], []],
     libc: [['glibc'], ['musl'], []],
   };
-  assert.deepEqual([...Object.keys(fields), 'deprecated'], readmeNames(readmeComparedFields));
+  assert.deepEqual([...Object.keys(fields), 'deprecated'], operationsDocNames(operationsDocComparedFields));
   for (const [field, [value, other, empty]] of Object.entries(fields)) {
     const check = (locked, published) => checkLockedField(field, 'rolldown', locked, published);
     await assert.doesNotReject(() => check(value, value), `${field}: same value`);
@@ -1151,13 +1151,13 @@ test('accepts on a changed lock entry only the fields the policy checks or leave
     license: 'MIT', funding: { url: 'https://example.com/fund' }, deprecated: 'use another package',
   };
   assert.deepEqual(changedNames(helper(accepted)), ['wrangler']);
-  // README が「照合せずに認める」と書く項目は、それだけを持つエントリーでも通る。
-  const unchecked = readmeNames(/(依存の種別（.+?）と表示用の項目（.+?）)は、照合せずに認めます/);
+  // docs/operations.md が「照合せずに認める」と書く項目は、それだけを持つエントリーでも通る。
+  const unchecked = operationsDocNames(/(依存の種別（.+?）と表示用の項目（.+?）)は、照合せずに認めます/);
   assert.ok(unchecked.length > 0);
   for (const field of unchecked) assert.deepEqual(changedNames(helper({ [field]: true })), ['wrangler'], field);
-  // README が名前で挙げる項目（照合する対応環境と deprecated、照合せずに認める項目）を除くと、
-  // 残るのは README が文章で説明している照合の項目だけになる。
-  const named = [...readmeNames(readmeComparedFields), ...unchecked];
+  // docs/operations.md が名前で挙げる項目（照合する対応環境と deprecated、照合せずに認める項目）を除くと、
+  // 残るのは docs/operations.md が文章で説明している照合の項目だけになる。
+  const named = [...operationsDocNames(operationsDocComparedFields), ...unchecked];
   assert.deepEqual(named.filter((field) => !Object.hasOwn(accepted, field)), []);
   assert.deepEqual(Object.keys(accepted).filter((field) => !named.includes(field)).sort(), [
     'bin', 'dependencies', 'hasInstallScript', 'inBundle', 'link', 'name',
@@ -1181,10 +1181,10 @@ test('accepts on a changed lock entry only the fields the policy checks or leave
     gypfile: false,
     extraneous: true,
   };
-  // README が拒否の例に挙げる項目は、すべてここで確かめる。
-  const readmeRejected = readmeNames(/判定が確かめない項目（(.+?)など）があれば拒否します/);
-  assert.ok(readmeRejected.length > 0);
-  assert.deepEqual(readmeRejected.filter((field) => !Object.hasOwn(rejected, field)), []);
+  // docs/operations.md が拒否の例に挙げる項目は、すべてここで確かめる。
+  const operationsDocRejected = operationsDocNames(/判定が確かめない項目（(.+?)など）があれば拒否します/);
+  assert.ok(operationsDocRejected.length > 0);
+  assert.deepEqual(operationsDocRejected.filter((field) => !Object.hasOwn(rejected, field)), []);
   for (const [field, value] of Object.entries(rejected)) {
     assert.throws(() => checkDependencies(helper({ ...accepted, [field]: value })),
       { message: `ロックのエントリーに照合できない項目があります: node_modules/helper ("${field}")` }, field);
@@ -1410,15 +1410,15 @@ test('rejects an entry nested under the updated tool that its dependency graph d
   assert.deepEqual(checkDependencies(fixture), [{ name: 'wrangler', from: '4.162.0', to: '4.167.0' }]);
 });
 
-// 許可の一覧を判定のコードから読むと誤りを検出できないので、README と .github/dependabot.yml から読む。
+// 許可の一覧を判定のコードから読むと誤りを検出できないので、docs/operations.md と .github/dependabot.yml から読む。
 const repoFile = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-function readmeNames(pattern) {
-  const match = pattern.exec(repoFile('README.md'));
-  assert.ok(match, `README.md に ${pattern} の記述が見つかりません`);
+function operationsDocNames(pattern) {
+  const match = pattern.exec(repoFile('docs/operations.md'));
+  assert.ok(match, `docs/operations.md に ${pattern} の記述が見つかりません`);
   return [...match[1].matchAll(/`([^`]+)`/g)].map(([, name]) => name);
 }
-const readmeAllowlist = () => readmeNames(/^対象は(.+?)の、完全固定した/m);
-const readmeZeroMajor = () => readmeNames(/、((?:`[^`]+`(?: と )?)+) だけは 0\.x の中で/);
+const operationsDocAllowlist = () => operationsDocNames(/^対象は(.+?)の、完全固定した/m);
+const operationsDocZeroMajor = () => operationsDocNames(/、((?:`[^`]+`(?: と )?)+) だけは 0\.x の中で/);
 // YAML パーサーを足さないため、npm の groups をこのファイルのインデントに沿って読む。
 // exclude-patterns の下の名前は組から外す指定なので、patterns の下の名前だけをメンバーにする。
 function dependabotNpmGroups() {
@@ -1437,8 +1437,8 @@ function dependabotNpmGroups() {
 }
 const unlistedRejected = '許可した開発依存1件のみが対象です';
 
-test('allows a single update for exactly the devDependencies that README lists as automerge targets', () => {
-  const allowlisted = readmeAllowlist();
+test('allows a single update for exactly the devDependencies that docs/operations.md lists as automerge targets', () => {
+  const allowlisted = operationsDocAllowlist();
   const devDependencies = Object.keys(JSON.parse(repoFile('package.json')).devDependencies);
   const unlisted = devDependencies.filter((name) => !allowlisted.includes(name));
   assert.deepEqual(devDependencies.filter((name) => allowlisted.includes(name)).sort(), [...allowlisted].sort());
@@ -1451,7 +1451,7 @@ test('allows a single update for exactly the devDependencies that README lists a
 });
 
 test('allows two updates in one PR only for the update groups defined in .github/dependabot.yml', () => {
-  const allowlisted = readmeAllowlist();
+  const allowlisted = operationsDocAllowlist();
   const groups = dependabotNpmGroups();
   const pairs = allowlisted.flatMap((first, index) => allowlisted.slice(index + 1).map((second) => [first, second]));
   const isGroup = ([first, second]) => groups.some((group) => group.includes(first) && group.includes(second));
@@ -1464,9 +1464,9 @@ test('allows two updates in one PR only for the update groups defined in .github
   }
 });
 
-test('allows a 0.x minor update only for the packages README exempts and rejects it for every other allowlisted dependency', () => {
-  const allowlisted = readmeAllowlist();
-  const zeroMajorAllowed = readmeZeroMajor();
+test('allows a 0.x minor update only for the packages docs/operations.md exempts and rejects it for every other allowlisted dependency', () => {
+  const allowlisted = operationsDocAllowlist();
+  const zeroMajorAllowed = operationsDocZeroMajor();
   const others = allowlisted.filter((name) => !zeroMajorAllowed.includes(name));
   assert.ok(zeroMajorAllowed.length > 0 && others.length > 0);
   assert.ok(zeroMajorAllowed.every((name) => allowlisted.includes(name)));
@@ -1531,9 +1531,9 @@ test('checks every lock entry that shares a name and version against the npm met
   }
 });
 
-// リーフとグラフツールの内訳も、判定のコードではなく README の Dependabot の章の箇条書きから読む。
-const readmeLeafPackages = () => readmeNames(/^- \*\*単一リーフパッケージ（(.+?)）:\*\*/m);
-const readmeGraphTools = () => readmeNames(/^- \*\*ビルドツール・コンパイラ・テストツール（(.+?)）:\*\*/m);
+// リーフとグラフツールの内訳も、判定のコードではなく docs/operations.md の箇条書きから読む。
+const operationsDocLeafPackages = () => operationsDocNames(/^- \*\*単一リーフパッケージ（(.+?)）:\*\*/m);
+const operationsDocGraphTools = () => operationsDocNames(/^- \*\*ビルドツール・コンパイラ・テストツール（(.+?)）:\*\*/m);
 
 // 対象を単独で上げ、対象が通常依存で辿る推移的パッケージも 1 件上げる。
 function withTransitiveUpdate(name) {
@@ -1545,15 +1545,15 @@ function withTransitiveUpdate(name) {
   return fixture;
 }
 
-test('README splits the automerge targets into leaf packages and graph tools with no overlap or omission', () => {
-  const leaves = readmeLeafPackages();
-  const graphTools = readmeGraphTools();
+test('docs/operations.md splits the automerge targets into leaf packages and graph tools with no overlap or omission', () => {
+  const leaves = operationsDocLeafPackages();
+  const graphTools = operationsDocGraphTools();
   assert.ok(leaves.length > 0 && graphTools.length > 0);
-  assert.deepEqual([...leaves, ...graphTools].sort(), [...readmeAllowlist()].sort());
+  assert.deepEqual([...leaves, ...graphTools].sort(), [...operationsDocAllowlist()].sort());
 });
 
-test('checks a single update of every README graph tool through its reachable lock graph and npm metadata', async () => {
-  const graphTools = readmeGraphTools();
+test('checks a single update of every docs/operations.md graph tool through its reachable lock graph and npm metadata', async () => {
+  const graphTools = operationsDocGraphTools();
   assert.ok(graphTools.length > 0);
   for (const name of graphTools) {
     const fixture = withTransitiveUpdate(name);
@@ -1574,8 +1574,8 @@ test('checks a single update of every README graph tool through its reachable lo
   }
 });
 
-test('limits a README leaf package update to its own lock entry and never queries npm for it', async () => {
-  const leaves = readmeLeafPackages();
+test('limits a docs/operations.md leaf package update to its own lock entry and never queries npm for it', async () => {
+  const leaves = operationsDocLeafPackages();
   assert.ok(leaves.length > 0);
   for (const name of leaves) {
     const versions = { name, from: '1.2.3', to: '1.2.4' };
@@ -1595,8 +1595,8 @@ test('limits a README leaf package update to its own lock entry and never querie
 });
 
 // リーフは npm に照会しないので、tarball の素性は resolved をそのパッケージ・その版の npm の URL と比べる検査でしか確かめない。
-test('rejects a README leaf package update whose new lock entry resolves to anything but the npm tarball of that package and version, or is not sha512', () => {
-  const leaves = readmeLeafPackages();
+test('rejects a docs/operations.md leaf package update whose new lock entry resolves to anything but the npm tarball of that package and version, or is not sha512', () => {
+  const leaves = operationsDocLeafPackages();
   assert.ok(leaves.length > 0);
   for (const name of leaves) {
     const versions = { name, from: '1.2.3', to: '1.2.4' };
@@ -1621,8 +1621,8 @@ test('rejects a README leaf package update whose new lock entry resolves to anyt
 });
 
 // リーフはロックの完全一致の検査が新しいエントリーの値を写して比べ、npm にも照会しないので、版と integrity はここでしか確かめない。
-test('rejects a README leaf package update whose new lock entry has another version, the old integrity, or a non-string integrity', () => {
-  const leaves = readmeLeafPackages();
+test('rejects a docs/operations.md leaf package update whose new lock entry has another version, the old integrity, or a non-string integrity', () => {
+  const leaves = operationsDocLeafPackages();
   assert.ok(leaves.length > 0);
   for (const name of leaves) {
     const versions = { name, from: '1.2.3', to: '1.2.4' };
@@ -1642,8 +1642,8 @@ test('rejects a README leaf package update whose new lock entry has another vers
 });
 
 // リーフはグラフの検査も npm の照合も通らないので、ほかのエントリーやルート・メタデータの改変はロックの完全一致の検査でしか止まらない。
-test('rejects a README leaf package update that also changes another lock entry, the root entry, or the lockfile metadata', () => {
-  const leaves = readmeLeafPackages();
+test('rejects a docs/operations.md leaf package update that also changes another lock entry, the root entry, or the lockfile metadata', () => {
+  const leaves = operationsDocLeafPackages();
   assert.ok(leaves.length > 0);
   for (const name of leaves) {
     const versions = { name, from: '1.2.3', to: '1.2.4' };

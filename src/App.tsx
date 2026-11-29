@@ -69,7 +69,7 @@ const SHELL_PAGES: Array<[string, JSX.Element]> = [
 
 export function App(): JSX.Element {
   // React Router は大文字小文字違いや末尾スラッシュ付きのパスにも一致するため、完全一致するルートだけを登録し、
-  // それ以外は README の契約どおりクライアント側の 404 にする。
+  // それ以外は docs/ui-spec.md の契約どおりクライアント側の 404 にする。
   const { pathname } = useLocation();
 
   return (
