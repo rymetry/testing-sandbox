@@ -42,7 +42,8 @@ const npmIntegrity = /^sha512-[A-Za-z0-9+/]{86}==$/;
 const dependencyFields = ['dependencies', 'optionalDependencies', 'peerDependencies', 'peerDependenciesMeta'];
 const platformFields = ['engines', 'os', 'cpu', 'libc'];
 // 変更されたロックのエントリーに認める項目。npm ci はロックのエントリーをパッケージの定義として使うので、
-// scripts のように npm がレジストリの依存には書かない項目や、公開メタデータと照合しない項目は通さない。
+// 判定が確かめない項目は通さない。scripts のように npm が書かない項目のほか、hasShrinkwrap のように
+// npm が正しく書くことのある項目も、ここになければ拒否して手動レビューに回す。
 // 依存の種別（dev など）と表示用の項目（license・funding・deprecated）は照合せずに認める。
 const lockEntryFields = new Set([
   'name', 'version', 'resolved', 'integrity', 'link', 'inBundle', 'hasInstallScript', 'bin',
@@ -234,7 +235,7 @@ function checkGraphToolLock({ keys, root, nextRoot, previousLock, nextLock }) {
     `npmレジストリ外・不明なパッケージまたは新規のインストールスクリプト: ${path}`);
     const unverifiable = Object.keys(entry).filter((field) => !lockEntryFields.has(field));
     requireCondition(unverifiable.length === 0,
-      `ロックのエントリーに照合できない項目があります: ${path} (${unverifiable.join(', ')})`);
+      `ロックのエントリーに照合できない項目があります: ${path} (${unverifiable.map((field) => JSON.stringify(field)).join(', ')})`);
   }
 }
 
@@ -258,19 +259,22 @@ async function runWithConcurrency(items, limit, worker) {
 
 // npm は node_modules/.bin のリンクをロックの bin から作る。ロックには、公開メタデータの bin を
 // npm-normalize-package-bin（版を選ぶとき）、@npmcli/package-json（マニフェストを読むとき）の順に通した形が入る。
-// 後者だけがリンク先の : も区切りとして扱うので、リンク先は 2 回に分けてパッケージ内のパスにする。
+// 後者だけがリンク先の : も区切りとして扱う。同じ名前になるコマンドは前者の段階で後のものが残るので、
+// 全部を前者に通し終えてから後者に通す。
 function normalizeBin(name, bin) {
   const insidePackage = (path, separators) => posix.join('/', path.replace(separators, '/')).slice(1);
   const declared = typeof bin === 'string' ? { [name]: bin }
     : Array.isArray(bin) ? Object.fromEntries(bin.map((target) => [posix.basename(`${target}`), target]))
       : bin;
-  const normalized = {};
+  const selected = {};
   for (const [key, target] of Object.entries(declared ?? {})) {
     const command = insidePackage(posix.basename(key.replace(/[\\:]/g, '/')), '');
-    const file = typeof target === 'string' && insidePackage(insidePackage(target, /\\/g), /:/g);
-    if (command && file) normalized[command] = file;
+    const file = typeof target === 'string' && insidePackage(target, /\\/g);
+    if (command && file) selected[command] = file;
   }
-  return normalized;
+  return Object.fromEntries(Object.entries(selected)
+    .map(([command, file]) => [command, insidePackage(file, /:/g)])
+    .filter(([, file]) => file));
 }
 
 const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -320,7 +324,7 @@ export async function checkRegistry({ changes, previousLock, nextLock }, fetchMe
         && published.dist?.tarball === entry.resolved && published.dist?.integrity === entry.integrity
         && Boolean(entry.hasInstallScript) === publishedInstall
         && !hasBundledDependencies
-        && isDeepStrictEqual(entry.bin ?? {}, publishedBin)
+        && isDeepStrictEqual(entry.bin, writtenToLock(publishedBin))
         && platformFields.every((field) => isDeepStrictEqual(entry[field], writtenToLock(published[field])))
         && dependencyFields.every((field) => isDeepStrictEqual(entry[field] ?? {}, expected[field] ?? {})),
       `ロックと公開npmメタデータが一致しません: ${name}@${version}`);
