@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 const leafPackages = new Set([
@@ -243,6 +244,21 @@ async function runWithConcurrency(items, limit, worker) {
   await Promise.all(workers);
 }
 
+// npm は node_modules/.bin のリンクをロックの bin から作る。ロックには、公開メタデータの bin を
+// npm-normalize-package-bin の規則でこの形にそろえたものが入る。
+function normalizeBin(name, bin) {
+  const declared = typeof bin === 'string' ? { [name]: bin }
+    : Array.isArray(bin) ? Object.fromEntries(bin.map((target) => [target, target]))
+      : bin;
+  const normalized = {};
+  for (const [key, target] of Object.entries(declared ?? {})) {
+    const command = posix.join('/', posix.basename(key.replace(/[\\:]/g, '/'))).slice(1);
+    const file = typeof target === 'string' && posix.join('/', target.replace(/\\/g, '/')).slice(1);
+    if (command && file) normalized[command] = file;
+  }
+  return normalized;
+}
+
 // checkDependencies が両方のロックファイルとその変更パスを受け入れた後にだけ呼ぶ。
 export async function checkRegistry({ changes, previousLock, nextLock }, fetchMetadata = fetch, {
   concurrency = registryConcurrency,
@@ -273,11 +289,13 @@ export async function checkRegistry({ changes, previousLock, nextLock }, fetchMe
       const value = published[field];
       return Boolean(value) && (!Array.isArray(value) || value.length > 0);
     });
+    const publishedBin = normalizeBin(name, published.bin);
     for (const entry of locked) {
       requireCondition(published.name === name && published.version === version
         && published.dist?.tarball === entry.resolved && published.dist?.integrity === entry.integrity
         && Boolean(entry.hasInstallScript) === publishedInstall
         && !hasBundledDependencies
+        && isDeepStrictEqual(entry.bin ?? {}, publishedBin)
         && dependencyFields.every((field) => isDeepStrictEqual(entry[field] ?? {}, published[field] ?? {})),
       `ロックと公開npmメタデータが一致しません: ${name}@${version}`);
     }

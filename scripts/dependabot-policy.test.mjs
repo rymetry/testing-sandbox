@@ -960,6 +960,60 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
   await assert.rejects(() => checkRegistry({ ...installFixture, changes: truthyChanges }, installNpm({})), installMismatch);
 });
 
+test('compares the bin of a changed lock entry with the published bin in the form npm writes to the lock', async () => {
+  // name のロックのエントリーと公開メタデータに、それぞれの bin を置く（undefined なら bin を持たせない）。
+  const checkBin = async (name, locked, published) => {
+    const fixture = viteWithRolldown();
+    if (locked !== undefined) fixture.nextLock.packages[`node_modules/${name}`].bin = locked;
+    const changes = checkDependencies(fixture);
+    const npm = mockNpm(fixture);
+    await checkRegistry({ ...fixture, changes }, async (url, options) => {
+      const metadata = await (await npm(url, options)).json();
+      if (metadata.name === name) {
+        delete metadata.bin;
+        if (published !== undefined) metadata.bin = published;
+      }
+      return { ok: true, json: async () => metadata };
+    });
+  };
+  const scoped = '@rolldown/binding-linux-x64-gnu';
+
+  for (const [label, name, locked, published] of [
+    ['neither side has bin', 'rolldown', undefined, undefined],
+    ['leading ./ in the published target', 'rolldown', { rolldown: 'bin/cli.mjs' }, { rolldown: './bin/cli.mjs' }],
+    ['parent segments and backslashes in the published target', 'rolldown',
+      { rolldown: 'bin/cli.mjs' }, { rolldown: '..\\../bin\\cli.mjs' }],
+    ['different key order', 'rolldown',
+      { rolldown: 'bin/cli.mjs', alt: 'bin/alt.mjs' }, { alt: 'bin/alt.mjs', rolldown: 'bin/cli.mjs' }],
+    ['string form, keyed by the name without its scope', scoped, { 'binding-linux-x64-gnu': 'bin/binding.js' }, './bin/binding.js'],
+    ['array form, keyed by each basename', 'rolldown',
+      { 'cli.mjs': 'bin/cli.mjs', 'alt.mjs': 'bin/alt.mjs' }, ['./bin/cli.mjs', 'bin/alt.mjs']],
+    ['directory, backslash, and colon in a published key', 'rolldown',
+      { one: 'one.js', two: 'two.js', three: 'three.js' }, { 'dir/one': 'one.js', 'dir\\two': 'two.js', 'c:three': 'three.js' }],
+    ['published entries npm drops: empty key or target, non-string target', 'rolldown',
+      { rolldown: 'bin/cli.mjs' }, { rolldown: 'bin/cli.mjs', '..': 'bin/up.mjs', empty: '', number: 1 }],
+    ['published bin that is not a string, array, or object', 'rolldown', undefined, true],
+  ]) {
+    await assert.doesNotReject(() => checkBin(name, locked, published), label);
+  }
+
+  for (const [label, name, locked, published] of [
+    ['bin added to the lock', 'rolldown', { node: 'bin/cli.mjs' }, undefined],
+    ['bin removed from the lock', 'rolldown', undefined, { rolldown: 'bin/cli.mjs' }],
+    ['retargeted command', 'rolldown', { rolldown: 'bin/alt.mjs' }, { rolldown: 'bin/cli.mjs' }],
+    ['renamed command', 'rolldown', { tsc: 'bin/cli.mjs' }, { rolldown: 'bin/cli.mjs' }],
+    ['extra command', 'rolldown', { rolldown: 'bin/cli.mjs', node: 'bin/cli.mjs' }, { rolldown: 'bin/cli.mjs' }],
+    ['missing command', 'rolldown', { rolldown: 'bin/cli.mjs' }, { rolldown: 'bin/cli.mjs', alt: 'bin/alt.mjs' }],
+    // ロック側は npm が書く形そのものを求め、正規化して合わせることはしない。
+    ['lock target that is not in the normalized form', 'rolldown', { rolldown: './bin/cli.mjs' }, { rolldown: './bin/cli.mjs' }],
+    ['string form keyed by the scoped name', scoped, { [scoped]: 'bin/binding.js' }, 'bin/binding.js'],
+    ['bin on the lock when the published bin is not a string, array, or object', 'rolldown', { rolldown: 'bin/cli.mjs' }, true],
+  ]) {
+    await assert.rejects(() => checkBin(name, locked, published),
+      { message: `ロックと公開npmメタデータが一致しません: ${name}@1.2.16` }, label);
+  }
+});
+
 // updateFixture に、同じ PR で上がる開発依存をもう 1 件足す。
 function addUpdate(fixture, { name, from, to }) {
   for (const [manifest, lock, version] of [
