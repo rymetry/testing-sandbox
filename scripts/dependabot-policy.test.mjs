@@ -960,6 +960,48 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
   await assert.rejects(() => checkRegistry({ ...installFixture, changes: truthyChanges }, installNpm({})), installMismatch);
 });
 
+test('expects the lock dependencies without the names the published version also lists in optionalDependencies', async () => {
+  const binding = '@rolldown/binding-linux-x64-gnu';
+  // rolldown のロックのエントリーと公開メタデータに、それぞれの dependencies を置く（undefined なら持たせない）。
+  // optionalDependencies はどちらも { [binding]: '1.2.16' }。
+  const checkRolldown = async (locked, published) => {
+    const fixture = viteWithRolldown();
+    const { packages } = fixture.nextLock;
+    if (locked !== undefined) packages['node_modules/rolldown'].dependencies = locked;
+    if (locked?.helper) packages['node_modules/helper'] = packageEntry('helper', '1.0.0');
+    const changes = checkDependencies(fixture);
+    const npm = mockNpm(fixture);
+    await checkRegistry({ ...fixture, changes }, async (url, options) => {
+      const metadata = await (await npm(url, options)).json();
+      if (metadata.name === 'rolldown') {
+        delete metadata.dependencies;
+        if (published !== undefined) metadata.dependencies = published;
+      }
+      return { ok: true, json: async () => metadata };
+    });
+  };
+
+  for (const [label, locked, published] of [
+    ['published dependencies repeat only the optional name', undefined, { [binding]: '1.2.16' }],
+    ['published dependencies repeat the optional name next to a required one',
+      { helper: '^1.0.0' }, { helper: '^1.0.0', [binding]: '1.2.16' }],
+    ['published dependencies repeat the optional name with another spec',
+      { helper: '^1.0.0' }, { helper: '^1.0.0', [binding]: '^1.0.0' }],
+  ]) {
+    await assert.doesNotReject(() => checkRolldown(locked, published), label);
+  }
+
+  for (const [label, locked, published] of [
+    ['lock keeps the repeated optional name in dependencies',
+      { helper: '^1.0.0', [binding]: '1.2.16' }, { helper: '^1.0.0', [binding]: '1.2.16' }],
+    ['lock omits a required dependency published next to the repeated name', undefined, { helper: '^1.0.0', [binding]: '1.2.16' }],
+    ['lock adds a dependency the published version lacks', { helper: '^1.0.0' }, { [binding]: '1.2.16' }],
+  ]) {
+    await assert.rejects(() => checkRolldown(locked, published),
+      { message: 'ロックと公開npmメタデータが一致しません: rolldown@1.2.16' }, label);
+  }
+});
+
 test('compares the bin of a changed lock entry with the published bin in the form npm writes to the lock', async () => {
   // name のロックのエントリーと公開メタデータに、それぞれの bin を置く（undefined なら bin を持たせない）。
   const checkBin = async (name, locked, published) => {

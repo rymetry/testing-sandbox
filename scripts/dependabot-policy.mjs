@@ -290,13 +290,20 @@ export async function checkRegistry({ changes, previousLock, nextLock }, fetchMe
       return Boolean(value) && (!Array.isArray(value) || value.length > 0);
     });
     const publishedBin = normalizeBin(name, published.bin);
+    // npm は、optionalDependencies にもある名前を dependencies から除いてロックに書く。
+    const optional = published.optionalDependencies ?? {};
+    const expected = {
+      ...published,
+      dependencies: Object.fromEntries(Object.entries(published.dependencies ?? {})
+        .filter(([dep]) => !Object.hasOwn(optional, dep))),
+    };
     for (const entry of locked) {
       requireCondition(published.name === name && published.version === version
         && published.dist?.tarball === entry.resolved && published.dist?.integrity === entry.integrity
         && Boolean(entry.hasInstallScript) === publishedInstall
         && !hasBundledDependencies
         && isDeepStrictEqual(entry.bin ?? {}, publishedBin)
-        && dependencyFields.every((field) => isDeepStrictEqual(entry[field] ?? {}, published[field] ?? {})),
+        && dependencyFields.every((field) => isDeepStrictEqual(entry[field] ?? {}, expected[field] ?? {})),
       `ロックと公開npmメタデータが一致しません: ${name}@${version}`);
     }
   });
