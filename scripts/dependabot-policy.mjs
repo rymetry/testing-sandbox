@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 const leafPackages = new Set([
@@ -39,6 +40,19 @@ const npmName = /^(?:@[a-z0-9-]+\/)?[a-z0-9][a-z0-9._-]*$/;
 const npmVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/;
 const npmIntegrity = /^sha512-[A-Za-z0-9+/]{86}==$/;
 const dependencyFields = ['dependencies', 'optionalDependencies', 'peerDependencies', 'peerDependenciesMeta'];
+const platformFields = ['engines', 'os', 'cpu', 'libc'];
+// npm がロックに書くが、判定は認めない項目（公開メタデータでの名前）。公開されている版がこれを持つなら、
+// ロックが省いていても手動レビューに回す。
+const unsupportedPublishedFields = ['_hasShrinkwrap', 'acceptDependencies', 'workspaces'];
+// 変更されたロックのエントリーに認める項目。npm ci はロックのエントリーをパッケージの定義として使うので、
+// 判定が確かめない項目は通さない。scripts のように npm が書かない項目のほか、hasShrinkwrap のように
+// npm が正しく書くことのある項目も、ここになければ拒否して手動レビューに回す。
+// 依存の種別（dev など）と表示用の項目（license・funding）は照合せずに認める。
+const lockEntryFields = new Set([
+  'name', 'version', 'resolved', 'integrity', 'link', 'inBundle', 'hasInstallScript', 'bin',
+  ...dependencyFields, ...platformFields,
+  'dev', 'optional', 'devOptional', 'peer', 'license', 'funding', 'deprecated',
+]);
 
 function requireCondition(condition, message) {
   if (!condition) throw new Error(message);
@@ -222,6 +236,9 @@ function checkGraphToolLock({ keys, root, nextRoot, previousLock, nextLock }) {
       && !entry.link && !entry.inBundle
       && (!entry.hasInstallScript || existingInstallScripts.has(dep)),
     `npmレジストリ外・不明なパッケージまたは新規のインストールスクリプト: ${path}`);
+    const unverifiable = Object.keys(entry).filter((field) => !lockEntryFields.has(field));
+    requireCondition(unverifiable.length === 0,
+      `ロックのエントリーに照合できない項目があります: ${path} (${unverifiable.map((field) => JSON.stringify(field)).join(', ')})`);
   }
 }
 
@@ -242,6 +259,30 @@ async function runWithConcurrency(items, limit, worker) {
   });
   await Promise.all(workers);
 }
+
+// npm は node_modules/.bin のリンクをロックの bin から作る。ロックには、公開メタデータの bin を
+// npm-normalize-package-bin（版を選ぶとき）、@npmcli/package-json（マニフェストを読むとき）の順に通した形が入る。
+// 後者だけがリンク先の : も区切りとして扱う。同じ名前になるコマンドは前者の段階で後のものが残るので、
+// 全部を前者に通し終えてから後者に通す。
+function normalizeBin(name, bin) {
+  const insidePackage = (path, separators) => posix.join('/', path.replace(separators, '/')).slice(1);
+  const declared = typeof bin === 'string' ? { [name]: bin }
+    : Array.isArray(bin) ? Object.fromEntries(bin.map((target) => [posix.basename(target), target]))
+      : bin;
+  const selected = {};
+  for (const [key, target] of Object.entries(declared ?? {})) {
+    const command = insidePackage(posix.basename(key.replace(/[\\:]/g, '/')), '');
+    const file = typeof target === 'string' && insidePackage(target, /\\/g);
+    if (command && file) selected[command] = file;
+  }
+  return Object.fromEntries(Object.entries(selected)
+    .map(([command, file]) => [command, insidePackage(file, /:/g)])
+    .filter(([, file]) => file));
+}
+
+const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+// npm は、偽の値と空のオブジェクトをロックに書かない。
+const writtenToLock = (value) => (value && (typeof value !== 'object' || Object.keys(value).length > 0) ? value : undefined);
 
 // checkDependencies が両方のロックファイルとその変更パスを受け入れた後にだけ呼ぶ。
 export async function checkRegistry({ changes, previousLock, nextLock }, fetchMetadata = fetch, {
@@ -273,12 +314,26 @@ export async function checkRegistry({ changes, previousLock, nextLock }, fetchMe
       const value = published[field];
       return Boolean(value) && (!Array.isArray(value) || value.length > 0);
     });
+    const publishedBin = normalizeBin(name, published.bin);
+    // npm は、optionalDependencies にもある名前を dependencies から除いてロックに書く。
+    const { dependencies, optionalDependencies } = published;
+    const expected = isRecord(dependencies) && isRecord(optionalDependencies) ? {
+      ...published,
+      dependencies: Object.fromEntries(Object.entries(dependencies)
+        .filter(([dep]) => !Object.hasOwn(optionalDependencies, dep))),
+    } : published;
     for (const entry of locked) {
       requireCondition(published.name === name && published.version === version
         && published.dist?.tarball === entry.resolved && published.dist?.integrity === entry.integrity
         && Boolean(entry.hasInstallScript) === publishedInstall
         && !hasBundledDependencies
-        && dependencyFields.every((field) => isDeepStrictEqual(entry[field] ?? {}, published[field] ?? {})),
+        && isDeepStrictEqual(entry.bin, writtenToLock(publishedBin))
+        && unsupportedPublishedFields.every((field) => writtenToLock(published[field]) === undefined)
+        && platformFields.every((field) => isDeepStrictEqual(entry[field], writtenToLock(published[field])))
+        // deprecated は npm ci の警告にそのまま出るので、公開されている値と違うものは通さない。公開後に変わる項目で、
+        // npm は既存のエントリーの値を取り直さないため、ロックにないことは認める。
+        && (entry.deprecated === undefined || isDeepStrictEqual(entry.deprecated, writtenToLock(published.deprecated)))
+        && dependencyFields.every((field) => isDeepStrictEqual(entry[field] ?? {}, expected[field] ?? {})),
       `ロックと公開npmメタデータが一致しません: ${name}@${version}`);
     }
   });
