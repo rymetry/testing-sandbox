@@ -960,35 +960,44 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
   await assert.rejects(() => checkRegistry({ ...installFixture, changes: truthyChanges }, installNpm({})), installMismatch);
 });
 
+// viteWithRolldown() の name のエントリーについて、ロック側と公開メタデータ側の field を別々に置き、checkRegistry まで通す
+// （undefined ならその側に field を持たせない）。prepare は、その前に更新後のロックへ入れておく変更。
+async function checkLockedField(field, name, locked, published, prepare = () => {}) {
+  const fixture = viteWithRolldown();
+  const { packages } = fixture.nextLock;
+  prepare(packages);
+  if (locked !== undefined) packages[`node_modules/${name}`][field] = locked;
+  const changes = checkDependencies(fixture);
+  const npm = mockNpm(fixture);
+  await checkRegistry({ ...fixture, changes }, async (url, options) => {
+    const metadata = await (await npm(url, options)).json();
+    if (metadata.name === name) {
+      delete metadata[field];
+      if (published !== undefined) metadata[field] = published;
+    }
+    return { ok: true, json: async () => metadata };
+  });
+}
+
 test('expects the lock dependencies without the names the published version also lists in optionalDependencies', async () => {
   const binding = '@rolldown/binding-linux-x64-gnu';
-  // rolldown のロックのエントリーと公開メタデータに、それぞれの dependencies を置く（undefined なら持たせない）。
-  // optionalDependencies はどちらも { [binding]: '1.2.16' }。
-  const checkRolldown = async (locked, published) => {
-    const fixture = viteWithRolldown();
-    const { packages } = fixture.nextLock;
-    if (locked !== undefined) packages['node_modules/rolldown'].dependencies = locked;
+  // optionalDependencies はロックも公開メタデータも同じで、指定がなければ { [binding]: '1.2.16' }。
+  const checkRolldown = (locked, published, optional) => checkLockedField('dependencies', 'rolldown', locked, published, (packages) => {
     if (locked?.helper) packages['node_modules/helper'] = packageEntry('helper', '1.0.0');
-    const changes = checkDependencies(fixture);
-    const npm = mockNpm(fixture);
-    await checkRegistry({ ...fixture, changes }, async (url, options) => {
-      const metadata = await (await npm(url, options)).json();
-      if (metadata.name === 'rolldown') {
-        delete metadata.dependencies;
-        if (published !== undefined) metadata.dependencies = published;
-      }
-      return { ok: true, json: async () => metadata };
-    });
-  };
+    if (optional) packages['node_modules/rolldown'].optionalDependencies = optional;
+  });
 
-  for (const [label, locked, published] of [
+  for (const [label, locked, published, optional] of [
     ['published dependencies repeat only the optional name', undefined, { [binding]: '1.2.16' }],
     ['published dependencies repeat the optional name next to a required one',
       { helper: '^1.0.0' }, { helper: '^1.0.0', [binding]: '1.2.16' }],
     ['published dependencies repeat the optional name with another spec',
       { helper: '^1.0.0' }, { helper: '^1.0.0', [binding]: '^1.0.0' }],
+    // 重複かどうかは名前があるかで決まり、指定が空文字列でも変わらない。
+    ['published dependencies repeat an optional name whose spec is empty', undefined, { [binding]: '1.2.16' }, { [binding]: '' }],
+    ['published dependencies are null', undefined, null],
   ]) {
-    await assert.doesNotReject(() => checkRolldown(locked, published), label);
+    await assert.doesNotReject(() => checkRolldown(locked, published, optional), label);
   }
 
   for (const [label, locked, published] of [
@@ -996,6 +1005,11 @@ test('expects the lock dependencies without the names the published version also
       { helper: '^1.0.0', [binding]: '1.2.16' }, { helper: '^1.0.0', [binding]: '1.2.16' }],
     ['lock omits a required dependency published next to the repeated name', undefined, { helper: '^1.0.0', [binding]: '1.2.16' }],
     ['lock adds a dependency the published version lacks', { helper: '^1.0.0' }, { [binding]: '1.2.16' }],
+    // optionalDependencies 自身が持つ名前だけを重複として扱う（どのオブジェクトにもある constructor は重複ではない）。
+    ['lock omits a required dependency named like an inherited property', undefined, { constructor: '^1.0.0' }],
+    // 名前と指定の対応になっていない公開メタデータは、重複を除かずそのまま比べる。
+    ['published dependencies are a number', undefined, 42],
+    ['published dependencies are an empty array', undefined, []],
   ]) {
     await assert.rejects(() => checkRolldown(locked, published),
       { message: 'ロックと公開npmメタデータが一致しません: rolldown@1.2.16' }, label);
@@ -1003,21 +1017,7 @@ test('expects the lock dependencies without the names the published version also
 });
 
 test('compares the bin of a changed lock entry with the published bin in the form npm writes to the lock', async () => {
-  // name のロックのエントリーと公開メタデータに、それぞれの bin を置く（undefined なら bin を持たせない）。
-  const checkBin = async (name, locked, published) => {
-    const fixture = viteWithRolldown();
-    if (locked !== undefined) fixture.nextLock.packages[`node_modules/${name}`].bin = locked;
-    const changes = checkDependencies(fixture);
-    const npm = mockNpm(fixture);
-    await checkRegistry({ ...fixture, changes }, async (url, options) => {
-      const metadata = await (await npm(url, options)).json();
-      if (metadata.name === name) {
-        delete metadata.bin;
-        if (published !== undefined) metadata.bin = published;
-      }
-      return { ok: true, json: async () => metadata };
-    });
-  };
+  const checkBin = (name, locked, published) => checkLockedField('bin', name, locked, published);
   const scoped = '@rolldown/binding-linux-x64-gnu';
 
   for (const [label, name, locked, published] of [
@@ -1025,16 +1025,24 @@ test('compares the bin of a changed lock entry with the published bin in the for
     ['leading ./ in the published target', 'rolldown', { rolldown: 'bin/cli.mjs' }, { rolldown: './bin/cli.mjs' }],
     ['parent segments and backslashes in the published target', 'rolldown',
       { rolldown: 'bin/cli.mjs' }, { rolldown: '..\\../bin\\cli.mjs' }],
+    ['colon as a separator in the published target', 'rolldown', { rolldown: 'bin/cli.mjs' }, { rolldown: 'bin:cli.mjs' }],
+    // : を区切りとして扱うのは、.. をたどり終えた後。先に置き換えると x/a/../../b は b になる。
+    ['parent segments next to a colon in the published target', 'rolldown', { rolldown: 'x/b' }, { rolldown: 'x/a:../../b' }],
     ['different key order', 'rolldown',
       { rolldown: 'bin/cli.mjs', alt: 'bin/alt.mjs' }, { alt: 'bin/alt.mjs', rolldown: 'bin/cli.mjs' }],
     ['string form, keyed by the name without its scope', scoped, { 'binding-linux-x64-gnu': 'bin/binding.js' }, './bin/binding.js'],
     ['array form, keyed by each basename', 'rolldown',
       { 'cli.mjs': 'bin/cli.mjs', 'alt.mjs': 'bin/alt.mjs' }, ['./bin/cli.mjs', 'bin/alt.mjs']],
-    ['directory, backslash, and colon in a published key', 'rolldown',
-      { one: 'one.js', two: 'two.js', three: 'three.js' }, { 'dir/one': 'one.js', 'dir\\two': 'two.js', 'c:three': 'three.js' }],
+    ['array form, the later of two elements with the same basename wins', 'rolldown',
+      { 'cli.mjs': 'a/cli.mjs' }, ['b/cli.mjs', 'a/cli.mjs']],
+    ['array form, the later element wins when the shared basename is a number', 'rolldown', { 1: '1' }, ['a/1', '1']],
+    ['directories, backslashes, and colons in a published key', 'rolldown',
+      { one: 'one.js', two: 'two.js', three: 'three.js' },
+      { 'dir/sub/one': 'one.js', 'dir\\sub\\two': 'two.js', 'c:d:three': 'three.js' }],
     ['published entries npm drops: empty key or target, non-string target', 'rolldown',
-      { rolldown: 'bin/cli.mjs' }, { rolldown: 'bin/cli.mjs', '..': 'bin/up.mjs', empty: '', number: 1 }],
+      { rolldown: 'bin/cli.mjs' }, { rolldown: 'bin/cli.mjs', '..': 'bin/up.mjs', empty: '', colon: ':', number: 1 }],
     ['published bin that is not a string, array, or object', 'rolldown', undefined, true],
+    ['published bin that is null', 'rolldown', undefined, null],
   ]) {
     await assert.doesNotReject(() => checkBin(name, locked, published), label);
   }
@@ -1054,6 +1062,71 @@ test('compares the bin of a changed lock entry with the published bin in the for
     await assert.rejects(() => checkBin(name, locked, published),
       { message: `ロックと公開npmメタデータが一致しません: ${name}@1.2.16` }, label);
   }
+});
+
+test('compares engines, os, cpu, and libc of a changed lock entry with the published values npm writes to the lock', async () => {
+  const mismatch = { message: 'ロックと公開npmメタデータが一致しません: rolldown@1.2.16' };
+  const fields = {
+    engines: [{ node: '>=20' }, { node: '>=22' }, {}],
+    os: [['linux', 'darwin'], ['darwin', 'linux'], []],
+    cpu: [['x64'], ['arm64'], []],
+    libc: [['glibc'], ['musl'], []],
+  };
+  assert.deepEqual(Object.keys(fields), ['engines', 'os', 'cpu', 'libc']);
+  for (const [field, [value, other, empty]] of Object.entries(fields)) {
+    const check = (locked, published) => checkLockedField(field, 'rolldown', locked, published);
+    await assert.doesNotReject(() => check(value, value), `${field}: same value`);
+    await assert.doesNotReject(() => check(undefined, undefined), `${field}: neither side`);
+    // npm は、空の値と偽の値をロックに書かない。
+    await assert.doesNotReject(() => check(undefined, empty), `${field}: published empty`);
+    await assert.doesNotReject(() => check(undefined, null), `${field}: published null`);
+    await assert.rejects(() => check(value, undefined), mismatch, `${field}: added to the lock`);
+    await assert.rejects(() => check(undefined, value), mismatch, `${field}: removed from the lock`);
+    await assert.rejects(() => check(value, other), mismatch, `${field}: different value`);
+    await assert.rejects(() => check(empty, empty), mismatch, `${field}: empty value kept in the lock`);
+  }
+  // オブジェクトでない値は、そのままロックに書かれる。
+  for (const value of ['node >=20', 20]) {
+    await assert.doesNotReject(() => checkLockedField('engines', 'rolldown', value, value), `engines: ${value}`);
+    await assert.rejects(() => checkLockedField('engines', 'rolldown', undefined, value), mismatch, `engines: ${value}`);
+  }
+});
+
+test('accepts on a changed lock entry only the fields that are checked or that npm writes for a registry dependency', () => {
+  const helper = (fields) => withAddedDependency('helper', '1.0.0', packageEntry('helper', '1.0.0', fields));
+  const accepted = {
+    name: 'helper', link: false, inBundle: false, hasInstallScript: false, bin: { helper: 'cli.js' },
+    dependencies: {}, optionalDependencies: { 'helper-binding': '1.0.0' },
+    peerDependencies: { vite: '^8.0.0' }, peerDependenciesMeta: { vite: { optional: true } },
+    engines: { node: '>=20' }, os: ['linux'], cpu: ['x64'], libc: ['glibc'],
+    dev: true, optional: true, devOptional: true, peer: true,
+    license: 'MIT', funding: { url: 'https://example.com/fund' }, deprecated: 'use another package',
+  };
+  assert.deepEqual(changedNames(helper(accepted)), ['wrangler']);
+
+  for (const [field, value] of Object.entries({
+    // npm ci は、ロックのエントリーに書かれた scripts をそのまま実行する。
+    scripts: { postinstall: 'node install.js' },
+    acceptDependencies: { vite: '*' },
+    bundleDependencies: ['vite'],
+    bundledDependencies: ['vite'],
+    hasShrinkwrap: true,
+    workspaces: ['packages/*'],
+    gypfile: false,
+    extraneous: true,
+  })) {
+    assert.throws(() => checkDependencies(helper({ ...accepted, [field]: value })),
+      { message: `ロックのエントリーに照合できない項目があります: node_modules/helper (${field})` }, field);
+  }
+  // 値が空や偽でも、項目があれば拒否する。該当する項目はすべて挙げる。
+  assert.throws(() => checkDependencies(helper({ scripts: {}, hasShrinkwrap: false })),
+    { message: 'ロックのエントリーに照合できない項目があります: node_modules/helper (scripts, hasShrinkwrap)' });
+
+  // 更新するパッケージ自身のエントリーにも同じ検査を掛ける。
+  const updated = withAddedDependency('helper', '1.0.0', packageEntry('helper', '1.0.0'));
+  updated.nextLock.packages['node_modules/wrangler'].scripts = { postinstall: 'node install.js' };
+  assert.throws(() => checkDependencies(updated),
+    { message: 'ロックのエントリーに照合できない項目があります: node_modules/wrangler (scripts)' });
 });
 
 // updateFixture に、同じ PR で上がる開発依存をもう 1 件足す。
