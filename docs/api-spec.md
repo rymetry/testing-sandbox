@@ -11,7 +11,7 @@
 ## セッション
 
 - セッションを持たない最初の `/api/*` リクエストに `Set-Cookie: sid=<uuid>; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400` が返ります（HTTPS 時は `; Secure` も付与）。
-- ヘッダー `X-Session-Id: <sid>` でもセッションを指定できます（両方ある場合は `X-Session-Id` が優先。有効な形式は `^[A-Za-z0-9_-]{8,64}$`）。ブラウザのセッションを API テストと共有したり（`browser.cookies()` → ヘッダー）、API テストが自分専用のセッションを持ったりするときに使います。
+- セッション ID は `^[A-Za-z0-9_-]{8,64}$` に一致する値が有効です。有効な `X-Session-Id` ヘッダー、次に有効な `sid` cookie の順で選び、どちらもなければ新しく発行します。`POST /api/session` は常に新しく発行します。ブラウザのセッションを API テストと共有したり（`browser.cookies()` → ヘッダー）、API テストが自分専用のセッションを持ったりするときに使います。
 - **24 時間**リクエストが無いセッションは自動で削除されます。
 - セッションごとに SQLite ストレージを持つ Durable Object が 1 つあり、セッション間で共有されるものはありません。
 
@@ -52,9 +52,9 @@ curl -s -c b.txt http://localhost:3000/api/todos         # [] 別のセッショ
 | --- | --- | --- |
 | `POST /api/login` | `{ username, password }` | `200 { username }`、または `401 { error: "Invalid username or password" }` |
 | `POST /api/logout` | | `204` |
-| `GET /api/me` | | `200 { username: "alice" }` または `200 { username: null }` |
+| `GET /api/me` | | `200 { username }`。ログイン中はそのユーザー名、未ログイン時は `null` |
 | `POST /api/register` | `{ fullName, email, username, password }` | `201 { username }` でサインイン済みになる。空欄・`@` の無い email・8 文字未満の password・`^[a-z0-9_]{3,20}$` 以外の username は `400 { error }`。username が alice か登録済みなら `409 { error: "Username is already taken" }`、email が登録済み（alice のものを含む）なら `409 { error: "Email is already taken" }` |
-| `POST /api/password/request` | `{ email }` | `200 { token }`、または `404 { error: "No account with that email" }`。alice のメールは `alice@example.com` |
+| `POST /api/password/request` | `{ email }` | `200 { token }`。email が未指定・文字列以外・空（空白のみを含む）なら `400 { error: "Email is required" }`。該当アカウントがなければ `404 { error: "No account with that email" }` |
 | `POST /api/password/reset` | `{ token, password }` | `200 { username }`。不明なトークンや 8 文字未満は `400 { error }`。トークンは 1 回で無効になる |
 
 ### Billing

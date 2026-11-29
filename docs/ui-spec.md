@@ -3,7 +3,7 @@
 このドキュメントは `testing-sandbox` の**画面仕様および UI テスト契約の正本**です。概要や起動手順は [README.md](../README.md)、バックエンド API の仕様は [docs/api-spec.md](api-spec.md) を参照してください。
 
 - **文言の言語方針**: ロケータの名前になる文言（見出し、ボタン、ラベル、ステータスなど）は各フレームワークのドキュメントの例と揃えるため**英語**、説明の段落は**日本語**です。
-- **デモアカウント**: ログインできるアカウントは **alice / password123**（メールアドレス: `alice@example.com`）だけです（セッション内での新規登録は `/auth/register` で可能）。意図的に公開しています。このアプリには秘密にすべきものがありません。
+- **デモアカウント**: 初期アカウントは **alice / password123**（`alice@example.com`）です。`/auth/register` で登録したアカウントも、そのセッション内でログインできます。
 
 ## 共通シェル（全画面共通）
 
@@ -291,13 +291,13 @@
 
 - **ナビゲーション**: ナビ外（サイドバー `Components > Auth` 配下ではない。トップバーの **Sign in** リンクから開く。トップバー表記: `"Account / Sign in"`）
 - **要素**:
-  - `textbox` "Username"、`textbox` "Password"（`type=password`）、`button` "Sign in"
+  - `textbox` "Username"、パスワード欄（`type=password`、`getByLabel('Password')` で指定）、`button` "Sign in"
   - `401` は `alert` "Invalid username or password"、それ以外の失敗（通信失敗、本文を JSON として読めない応答、`401` 以外のエラー応答）は `alert` "Could not sign in"。本文を JSON として読めない応答は `401` でも後者になる（空の本文は読める扱い）。
 - **data-testid**: `login-form`, `username`, `password`, `sign-in`, `login-error`
 - **振る舞い**:
-  - 成功すると `/todos` へ移動し、ヘッダーが "Signed in as alice" になる。
+  - 成功すると `/todos` へ移動し、ヘッダーに `Signed in as <username>` が表示される。
   - 失敗するとフォーカスが Password に移る。`401` ではパスワード欄を空にし、それ以外の失敗では入力を残す。
-  - サインインに成功した後のサインイン確認（`/api/me`）が失敗しても `/todos` へ移動し、ヘッダーは `POST /api/login` の応答の `username` で "Signed in as alice" になる（応答に空でない文字列の `username` が無ければ **Sign in** リンク）。
+  - サインインに成功した後のサインイン確認（`/api/me`）が失敗しても `/todos` へ移動し、ヘッダーは `POST /api/login` の応答の `username` を使って `Signed in as <username>` を表示する（応答に空でない文字列の `username` が無ければ **Sign in** リンク）。
 
 ### `/auth/register`
 
@@ -316,7 +316,7 @@
 - **要素**:
   - `textbox` "Email"、`button` "Request password"
   - 成功で `status` "Reset token: <token>" と `link` "Continue to reset password"、その下に `button` "Copy token"（コピー成功時は `aria-live="polite"` 内に "Copied to clipboard" で `status` ロール無し、失敗時は `alert` "Could not copy the token"）
-  - 送信失敗は `alert` "No account with that email"
+  - 入力に `@` がなければ送信前に `alert` "Email must contain @"。送信後の失敗は `alert` に API のエラー文（未登録なら "No account with that email"）を表示する。通信失敗、非 JSON 応答、エラー文がない失敗応答では "Could not request a reset"
 - **data-testid**: `request-password-form`, `request-error`, `request-password`, `request-result`, `reset-token`, `copy-token`, `copy-token-feedback`, `copy-token-error`
 - **振る舞い**: メールは送らず、トークンを画面に出す。alice のメールは `alice@example.com`。Copy token は Clipboard API でトークンをコピーし、失敗時は `alert` を出す。
 
