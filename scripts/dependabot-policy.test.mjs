@@ -961,7 +961,7 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
 });
 
 // README が名前で挙げる、公開メタデータと照合する項目（対応環境と deprecated）。
-const readmeComparedFields = /(対応環境（.+?）・非推奨の表示（.+?）)との一致を照合します/;
+const readmeComparedFields = /(対応環境（.+?）との一致を照合します。非推奨の表示（.+?）)は、ロックにあるときだけ/;
 
 // viteWithRolldown() の name のエントリーについて、ロック側と公開メタデータ側の field を別々に置き、checkRegistry まで通す
 // （undefined ならその側に field を持たせない）。prepare は、その前に更新後のロックへ入れておく変更。
@@ -1084,16 +1084,15 @@ test('compares the bin of a changed lock entry with the published bin in the for
   await assert.rejects(() => checkBin('rolldown', { 'cli.mjs': 'bin/cli.mjs' }, ['bin/cli.mjs', 1]), { name: 'TypeError' });
 });
 
-test('compares engines, os, cpu, libc, and deprecated of a changed lock entry with the published values npm writes to the lock', async () => {
+test('compares engines, os, cpu, and libc of a changed lock entry, and deprecated when the entry has it, with the published values', async () => {
   const mismatch = { message: 'ロックと公開npmメタデータが一致しません: rolldown@1.2.16' };
   const fields = {
     engines: [{ node: '>=20' }, { node: '>=22' }, {}],
     os: [['linux', 'darwin'], ['darwin', 'linux'], []],
     cpu: [['x64'], ['arm64'], []],
     libc: [['glibc'], ['musl'], []],
-    deprecated: ['use version 2', 'use version 3', ''],
   };
-  assert.deepEqual(Object.keys(fields), readmeNames(readmeComparedFields));
+  assert.deepEqual([...Object.keys(fields), 'deprecated'], readmeNames(readmeComparedFields));
   for (const [field, [value, other, empty]] of Object.entries(fields)) {
     const check = (locked, published) => checkLockedField(field, 'rolldown', locked, published);
     await assert.doesNotReject(() => check(value, value), `${field}: same value`);
@@ -1113,6 +1112,18 @@ test('compares engines, os, cpu, libc, and deprecated of a changed lock entry wi
   for (const value of ['node >=20', 20]) {
     await assert.doesNotReject(() => checkLockedField('engines', 'rolldown', value, value), `engines: ${value}`);
     await assert.rejects(() => checkLockedField('engines', 'rolldown', undefined, value), mismatch, `engines: ${value}`);
+  }
+
+  // deprecated は公開後に変わり、npm は既存のエントリーの値を取り直さない。ロックにないことは認め、あるなら一致を求める。
+  const checkDeprecated = (locked, published) => checkLockedField('deprecated', 'rolldown', locked, published);
+  await assert.doesNotReject(() => checkDeprecated('use version 2', 'use version 2'));
+  await assert.doesNotReject(() => checkDeprecated(undefined, 'use version 2'));
+  for (const [label, locked, published] of [
+    ['message that differs from the published one', 'use version 3', 'use version 2'],
+    ['message on a version that is not deprecated', 'use version 2', undefined],
+    ['empty message kept in the lock', '', ''],
+  ]) {
+    await assert.rejects(() => checkDeprecated(locked, published), mismatch, `deprecated: ${label}`);
   }
 });
 

@@ -329,8 +329,10 @@ export async function checkRegistry({ changes, previousLock, nextLock }, fetchMe
         && !hasBundledDependencies
         && isDeepStrictEqual(entry.bin, writtenToLock(publishedBin))
         && unsupportedPublishedFields.every((field) => writtenToLock(published[field]) === undefined)
-        // deprecated は npm ci の警告にそのまま出るので、対応環境と同じく公開されている値だけを通す。
-        && [...platformFields, 'deprecated'].every((field) => isDeepStrictEqual(entry[field], writtenToLock(published[field])))
+        && platformFields.every((field) => isDeepStrictEqual(entry[field], writtenToLock(published[field])))
+        // deprecated は npm ci の警告にそのまま出るので、公開されている値と違うものは通さない。公開後に変わる項目で、
+        // npm は既存のエントリーの値を取り直さないため、ロックにないことは認める。
+        && (entry.deprecated === undefined || isDeepStrictEqual(entry.deprecated, writtenToLock(published.deprecated)))
         && dependencyFields.every((field) => isDeepStrictEqual(entry[field] ?? {}, expected[field] ?? {})),
       `ロックと公開npmメタデータが一致しません: ${name}@${version}`);
     }
