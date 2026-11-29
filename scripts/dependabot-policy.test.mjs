@@ -960,6 +960,9 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
   await assert.rejects(() => checkRegistry({ ...installFixture, changes: truthyChanges }, installNpm({})), installMismatch);
 });
 
+// README が名前で挙げる、公開メタデータと照合する項目（対応環境と deprecated）。
+const readmeComparedFields = /(対応環境（.+?）・非推奨の表示（.+?）)との一致を照合します/;
+
 // viteWithRolldown() の name のエントリーについて、ロック側と公開メタデータ側の field を別々に置き、checkRegistry まで通す
 // （undefined ならその側に field を持たせない）。prepare は、その前に更新後のロックへ入れておく変更。
 async function checkLockedField(field, name, locked, published, prepare = () => {}) {
@@ -1040,10 +1043,13 @@ test('compares the bin of a changed lock entry with the published bin in the for
     ['array form, the later of two elements with the same basename wins', 'rolldown',
       { 'cli.mjs': 'a/cli.mjs' }, ['b/cli.mjs', 'a/cli.mjs']],
     ['array form, the later element wins when the shared basename is a number', 'rolldown', { 1: '1' }, ['a/1', '1']],
-    ['array form, an element that is not a string is dropped', 'rolldown', { 'cli.mjs': 'bin/cli.mjs' }, ['bin/cli.mjs', 1]],
-    // 同じ名前のコマンドは、: を区切りとして扱う前に後のものへ置き換わる。置き換わった先が空になれば bin ごと消える。
+    // 同じ名前のコマンドは、: を区切りとして扱う前に後のものへ置き換わる。置き換わった先が空になれば、そのコマンドは消える。
     ['a later command of the same name wins before its colon target turns empty', 'rolldown',
       undefined, { 'docs/cli': 'docs.mjs', 'examples/cli': ':' }],
+    // 後のものが置き換わる前に空になるなら、先のものが残る。
+    ['a later command of the same name is skipped when its target is empty without colons', 'rolldown',
+      { cli: 'docs.mjs' }, { 'docs/cli': 'docs.mjs', 'examples/cli': '..' }],
+    ['parent segments that colons turn into stay inside the package', 'rolldown', { rolldown: 'b' }, { rolldown: 'a:..:..:b' }],
     ['directories, backslashes, and colons in a published key', 'rolldown',
       { one: 'one.js', two: 'two.js', three: 'three.js' },
       { 'dir/sub/one': 'one.js', 'dir\\sub\\two': 'two.js', 'c:d:three': 'three.js' }],
@@ -1064,6 +1070,7 @@ test('compares the bin of a changed lock entry with the published bin in the for
     ['missing command', 'rolldown', { rolldown: 'bin/cli.mjs' }, { rolldown: 'bin/cli.mjs', alt: 'bin/alt.mjs' }],
     // ロック側は npm が書く形そのものを求め、正規化して合わせることはしない。
     ['lock target that is not in the normalized form', 'rolldown', { rolldown: './bin/cli.mjs' }, { rolldown: './bin/cli.mjs' }],
+    ['lock target that leaves the package', 'rolldown', { rolldown: 'a/../../b' }, { rolldown: 'a:..:..:b' }],
     ['string form keyed by the scoped name', scoped, { [scoped]: 'bin/binding.js' }, 'bin/binding.js'],
     ['bin on the lock when the published bin is not a string, array, or object', 'rolldown', { rolldown: 'bin/cli.mjs' }, true],
     // npm は、bin がないパッケージのエントリーに bin を書かない。
@@ -1073,17 +1080,20 @@ test('compares the bin of a changed lock entry with the published bin in the for
     await assert.rejects(() => checkBin(name, locked, published),
       { message: `ロックと公開npmメタデータが一致しません: ${name}@1.2.16` }, label);
   }
+  // 文字列でない要素を含む配列は npm 自身が扱えず、そこから作られた正しいロックは存在しない。
+  await assert.rejects(() => checkBin('rolldown', { 'cli.mjs': 'bin/cli.mjs' }, ['bin/cli.mjs', 1]), { name: 'TypeError' });
 });
 
-test('compares engines, os, cpu, and libc of a changed lock entry with the published values npm writes to the lock', async () => {
+test('compares engines, os, cpu, libc, and deprecated of a changed lock entry with the published values npm writes to the lock', async () => {
   const mismatch = { message: 'ロックと公開npmメタデータが一致しません: rolldown@1.2.16' };
   const fields = {
     engines: [{ node: '>=20' }, { node: '>=22' }, {}],
     os: [['linux', 'darwin'], ['darwin', 'linux'], []],
     cpu: [['x64'], ['arm64'], []],
     libc: [['glibc'], ['musl'], []],
+    deprecated: ['use version 2', 'use version 3', ''],
   };
-  assert.deepEqual(Object.keys(fields), readmeNames(/対応環境（(.+?)）との一致を照合します/));
+  assert.deepEqual(Object.keys(fields), readmeNames(readmeComparedFields));
   for (const [field, [value, other, empty]] of Object.entries(fields)) {
     const check = (locked, published) => checkLockedField(field, 'rolldown', locked, published);
     await assert.doesNotReject(() => check(value, value), `${field}: same value`);
@@ -1106,6 +1116,19 @@ test('compares engines, os, cpu, and libc of a changed lock entry with the publi
   }
 });
 
+test('rejects a changed entry whose published version has a field the policy does not accept on a lock entry', async () => {
+  // ロックがその項目を省いていても、npm が書いたロックなら持っているはずなので通さない。
+  for (const [field, present, absent] of [
+    ['_hasShrinkwrap', true, false],
+    ['acceptDependencies', { vite: '*' }, {}],
+    ['workspaces', ['packages/*'], []],
+  ]) {
+    await assert.rejects(() => checkLockedField(field, 'rolldown', undefined, present),
+      { message: 'ロックと公開npmメタデータが一致しません: rolldown@1.2.16' }, field);
+    await assert.doesNotReject(() => checkLockedField(field, 'rolldown', undefined, absent), field);
+  }
+});
+
 test('accepts on a changed lock entry only the fields the policy checks or leaves unchecked on purpose', () => {
   const helper = (fields) => withAddedDependency('helper', '1.0.0', packageEntry('helper', '1.0.0', fields));
   const accepted = {
@@ -1121,9 +1144,17 @@ test('accepts on a changed lock entry only the fields the policy checks or leave
   const unchecked = readmeNames(/(依存の種別（.+?）と表示用の項目（.+?）)は、照合せずに認めます/);
   assert.ok(unchecked.length > 0);
   for (const field of unchecked) assert.deepEqual(changedNames(helper({ [field]: true })), ['wrangler'], field);
+  // README が名前で挙げる項目（照合する対応環境と deprecated、照合せずに認める項目）を除くと、
+  // 残るのは README が文章で説明している照合の項目だけになる。
+  const named = [...readmeNames(readmeComparedFields), ...unchecked];
+  assert.deepEqual(named.filter((field) => !Object.hasOwn(accepted, field)), []);
+  assert.deepEqual(Object.keys(accepted).filter((field) => !named.includes(field)).sort(), [
+    'bin', 'dependencies', 'hasInstallScript', 'inBundle', 'link', 'name',
+    'optionalDependencies', 'peerDependencies', 'peerDependenciesMeta',
+  ]);
 
   const rejected = {
-    // npm ci は、ロックのエントリーに書かれた scripts をそのまま実行し、config をその環境変数に渡す。
+    // npm ci は、ロックのエントリーに書かれたインストール時の scripts を実行し、config をその環境変数に渡す。
     scripts: { postinstall: 'node install.js' },
     config: { port: '8080' },
     acceptDependencies: { vite: '*' },
@@ -1153,6 +1184,12 @@ test('accepts on a changed lock entry only the fields the policy checks or leave
   // 項目の名前は、改行などをエスケープして 1 行に収める（判定の理由はワークフローのログに出る）。
   assert.throws(() => checkDependencies(helper({ 'x\n::warning::forged': true })),
     { message: 'ロックのエントリーに照合できない項目があります: node_modules/helper ("x\\n::warning::forged")' });
+
+  // 入れ子の位置にあるエントリーにも同じ検査を掛ける。
+  const nested = withAddedDependency('helper', '1.0.0');
+  nested.nextLock.packages['node_modules/wrangler/node_modules/helper'] = packageEntry('helper', '1.0.0', { config: { port: '8080' } });
+  assert.throws(() => checkDependencies(nested),
+    { message: 'ロックのエントリーに照合できない項目があります: node_modules/wrangler/node_modules/helper ("config")' });
 
   // 更新するパッケージ自身のエントリーにも同じ検査を掛ける。
   const updated = withAddedDependency('helper', '1.0.0', packageEntry('helper', '1.0.0'));
@@ -1473,6 +1510,8 @@ test('checks every lock entry that shares a name and version against the npm met
     ['integrity of the second entry', 'node_modules/second/node_modules/shared', (entry) => { entry.integrity = integrity('forged'); }],
     ['integrity of the first entry', 'node_modules/first/node_modules/shared', (entry) => { entry.integrity = integrity('forged'); }],
     ['forged dependency of the second entry', 'node_modules/second/node_modules/shared', (entry) => { entry.peerDependencies = { forged: '1.0.0' }; }],
+    ['bin of the second entry', 'node_modules/second/node_modules/shared', (entry) => { entry.bin = { shared: 'cli.js' }; }],
+    ['os of the second entry', 'node_modules/second/node_modules/shared', (entry) => { entry.os = ['linux']; }],
   ]) {
     const tampered = structuredClone(fixture);
     mutate(tampered.nextLock.packages[path]);
@@ -1695,6 +1734,14 @@ test('main merges a verified update with the tested head sha as the merge condit
     `- マージコミット: \`${mergeSha}\``,
     '',
   ].join('\n'));
+});
+
+test('main logs the reason for manual review on one line without a legacy workflow command marker', async (t) => {
+  const { logs, mergeCalls } = await runMerge(t, (s) => {
+    s.fetchMetadata = async () => { throw new Error('first\r\n::warning::second\n##[error]third ##[warning]fourth'); };
+  });
+  assert.deepEqual(logs, ['自動マージせず手動レビュー: first ::warning::second # #[error]third # #[warning]fourth']);
+  assert.deepEqual(mergeCalls, []);
 });
 
 for (const [name, mutate, reason] of [

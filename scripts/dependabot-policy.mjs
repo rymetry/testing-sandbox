@@ -41,10 +41,13 @@ const npmVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/;
 const npmIntegrity = /^sha512-[A-Za-z0-9+/]{86}==$/;
 const dependencyFields = ['dependencies', 'optionalDependencies', 'peerDependencies', 'peerDependenciesMeta'];
 const platformFields = ['engines', 'os', 'cpu', 'libc'];
+// npm がロックに書くが、判定は認めない項目（公開メタデータでの名前）。公開されている版がこれを持つなら、
+// ロックが省いていても手動レビューに回す。
+const unsupportedPublishedFields = ['_hasShrinkwrap', 'acceptDependencies', 'workspaces'];
 // 変更されたロックのエントリーに認める項目。npm ci はロックのエントリーをパッケージの定義として使うので、
 // 判定が確かめない項目は通さない。scripts のように npm が書かない項目のほか、hasShrinkwrap のように
 // npm が正しく書くことのある項目も、ここになければ拒否して手動レビューに回す。
-// 依存の種別（dev など）と表示用の項目（license・funding・deprecated）は照合せずに認める。
+// 依存の種別（dev など）と表示用の項目（license・funding）は照合せずに認める。
 const lockEntryFields = new Set([
   'name', 'version', 'resolved', 'integrity', 'link', 'inBundle', 'hasInstallScript', 'bin',
   ...dependencyFields, ...platformFields,
@@ -264,7 +267,7 @@ async function runWithConcurrency(items, limit, worker) {
 function normalizeBin(name, bin) {
   const insidePackage = (path, separators) => posix.join('/', path.replace(separators, '/')).slice(1);
   const declared = typeof bin === 'string' ? { [name]: bin }
-    : Array.isArray(bin) ? Object.fromEntries(bin.map((target) => [posix.basename(`${target}`), target]))
+    : Array.isArray(bin) ? Object.fromEntries(bin.map((target) => [posix.basename(target), target]))
       : bin;
   const selected = {};
   for (const [key, target] of Object.entries(declared ?? {})) {
@@ -325,7 +328,9 @@ export async function checkRegistry({ changes, previousLock, nextLock }, fetchMe
         && Boolean(entry.hasInstallScript) === publishedInstall
         && !hasBundledDependencies
         && isDeepStrictEqual(entry.bin, writtenToLock(publishedBin))
-        && platformFields.every((field) => isDeepStrictEqual(entry[field], writtenToLock(published[field])))
+        && unsupportedPublishedFields.every((field) => writtenToLock(published[field]) === undefined)
+        // deprecated は npm ci の警告にそのまま出るので、対応環境と同じく公開されている値だけを通す。
+        && [...platformFields, 'deprecated'].every((field) => isDeepStrictEqual(entry[field], writtenToLock(published[field])))
         && dependencyFields.every((field) => isDeepStrictEqual(entry[field] ?? {}, expected[field] ?? {})),
       `ロックと公開npmメタデータが一致しません: ${name}@${version}`);
     }

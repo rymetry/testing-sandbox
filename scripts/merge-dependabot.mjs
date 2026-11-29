@@ -12,6 +12,10 @@ export function formatSummaryCode(value) {
   return `${fence}${padded}${fence}`;
 }
 
+// 判定の理由には PR 側のロックの文字列が入る。GitHub Actions がログの行をコマンドとして読まないよう、
+// 1 行にまとめ、行の途中でも効く ##[ を崩す。
+const formatLogLine = (value) => String(value ?? '').replace(/[\r\n]+/g, ' ').replaceAll('##[', '# #[');
+
 function writeSummary(lines) {
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (!summaryPath) return;
@@ -63,7 +67,7 @@ export async function main({ gh = runGh, fetchMetadata = fetch } = {}) {
     console.log(`検証済み: ${changes.map(({ name, from, to }) => `${name} ${from} -> ${to}`).join(', ')}`);
   } catch (error) {
     const reason = error?.message ?? error;
-    console.log(`自動マージせず手動レビュー: ${reason}`);
+    console.log(`自動マージせず手動レビュー: ${formatLogLine(reason)}`);
     writeSummary([
       `### Dependabot automerge: 手動レビュー (PR #${number})`,
       `- 理由: ${formatSummaryCode(reason)}`,
