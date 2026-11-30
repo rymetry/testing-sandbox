@@ -4,6 +4,19 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Testing Sandbox</title>
+    <meta name="description" content="UI・API・E2E テストを練習するためのサンドボックスアプリ。訪問者ごとにセッションが分離され、role・アクセシブル名・data-testid で操作できる部品と練習ページがそろっています。" />
+    <!-- SNS・チャットのプレビュー用クローラーは JS を実行しないので、OGP は SPA の各ルートで共通の値を静的に置く。
+         og:url は置かない（全ルートで同じ値になり、Facebook などが深いリンクの共有先を / にまとめてしまう）。画像 URL は絶対 URL が必要。 -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Testing Sandbox" />
+    <meta property="og:title" content="Testing Sandbox" />
+    <meta property="og:description" content="UI・API・E2E テストを練習するためのサンドボックスアプリ。" />
+    <meta property="og:image" content="https://testing-sandbox.rymetry.workers.dev/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Testing Sandbox: A target for your tests. UI・API・E2E テストを練習するためのサンドボックスアプリ" />
+    <meta property="og:locale" content="ja_JP" />
+    <meta name="twitter:card" content="summary_large_image" />
     <script>
       // 保存済みのテーマを最初の描画前に適用する（ちらつき防止）。
       try {
