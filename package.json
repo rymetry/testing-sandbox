@@ -16,7 +16,7 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.70.2",
-    "@cloudflare/workers-types": "5.20261125.1",
+    "@cloudflare/workers-types": "5.20261129.1",
     "@e2e-dev/web": "0.17.0",
     "@fontsource/ibm-plex-sans": "5.3.0",
     "@types/react": "19.3.3",
