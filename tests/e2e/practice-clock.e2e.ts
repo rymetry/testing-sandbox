@@ -34,7 +34,7 @@ test('checks UTC business hours across boundaries with install and setFixedTime'
   await expect(serviceWindow).toHaveText('Closed (outside 09:00-18:00 UTC)');
 });
 
-test('advances countdown and heartbeat timers with pauseAt, runFor, fastForward, and resume', async ({
+test('advances, resets, and restarts countdown and heartbeat timers with pauseAt, runFor, fastForward, and resume', async ({
   app,
   browser,
   screen,
@@ -44,31 +44,43 @@ test('advances countdown and heartbeat timers with pauseAt, runFor, fastForward,
   await app.open('/practice/clock');
 
   const countdownRegion = screen.getByRole('region', 'Token countdown');
+  const startCountdownButton = countdownRegion.getByRole('button', 'Start 60s countdown');
   const countdownStatus = countdownRegion.getByRole('status', 'Countdown status');
   const tickerRegion = screen.getByRole('region', 'Heartbeat ticker');
+  const resetTicksButton = tickerRegion.getByRole('button', 'Reset ticks');
   const heartbeatCount = tickerRegion.getByRole('status', 'Heartbeat count');
 
   await expect(countdownStatus).toHaveText('Idle');
   await expect(heartbeatCount).toHaveText('Ticks: 0');
 
-  await countdownRegion.getByRole('button', 'Start 60s countdown').click();
+  await startCountdownButton.click();
   await expect(countdownStatus).toHaveText('Expires in 60s');
 
-  await browser.clock.runFor(1500);
+  await browser.clock.runFor(1250);
   await expect(countdownStatus).toHaveText('Expires in 59s');
-  await expect(heartbeatCount).toHaveText('Ticks: 3');
+  await expect(heartbeatCount).toHaveText('Ticks: 2');
 
-  await tickerRegion.getByRole('button', 'Reset ticks').click();
+  await resetTicksButton.click();
   await expect(heartbeatCount).toHaveText('Ticks: 0');
   await browser.clock.runFor(499);
   await expect(heartbeatCount).toHaveText('Ticks: 0');
   await browser.clock.runFor(1);
   await expect(heartbeatCount).toHaveText('Ticks: 1');
 
-  await browser.clock.fastForward('00:58');
+  await browser.clock.fastForward('00:20');
+  await expect(countdownStatus).toHaveText('Expires in 39s');
+
+  await startCountdownButton.click();
+  await expect(countdownStatus).toHaveText('Expires in 60s');
+  await browser.clock.fastForward('00:45');
+  await expect(countdownStatus).toHaveText('Expires in 15s');
+  await browser.clock.fastForward('00:15');
   await expect(countdownStatus).toHaveText('Token expired');
 
-  await tickerRegion.getByRole('button', 'Reset ticks').click();
+  await startCountdownButton.click();
+  await expect(countdownStatus).toHaveText('Expires in 60s');
+
+  await resetTicksButton.click();
   await expect(heartbeatCount).toHaveText('Ticks: 0');
   await browser.clock.resume();
   await expect(heartbeatCount).not.toHaveText('Ticks: 0');
