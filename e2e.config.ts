@@ -1,9 +1,11 @@
 import { web } from '@e2e-dev/web';
 import { defineConfig } from 'e2e';
+import { email } from './tests/e2e/services/email';
 
 // デプロイされるものと同じビルド済みの成果物を対象にする（npm run test:e2e が先に vite build する）。
 export default defineConfig({
   tests: 'tests/e2e/**/*.e2e.ts',
+  services: { email },
   targets: [
     {
       engine: web(),
@@ -11,7 +13,14 @@ export default defineConfig({
       // 開発サーバー（3000 番）とは別で、strictPort なので選ばれたポートを使えなければ失敗する。
       app: {
         url: 'http://127.0.0.1:0',
-        command: { executable: 'npm', args: ['run', 'preview', '--', '--host', '127.0.0.1', '--port', '{port}'], env: { DISABLE_WORKER_INSPECTOR: '1' } },
+        command: {
+          executable: 'npm',
+          args: ['run', 'preview', '--', '--host', '127.0.0.1', '--port', '{port}'],
+          env: ({ services }) => ({
+            DISABLE_WORKER_INSPECTOR: '1',
+            EMAIL_API_URL: services.email.url,
+          }),
+        },
       },
     },
   ],

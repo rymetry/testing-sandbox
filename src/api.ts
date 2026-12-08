@@ -10,6 +10,9 @@ import type {
   Plan,
   PracticeData,
   PracticeDelayResponse,
+  PracticeEmailConfig,
+  PracticeEmailSendResponse,
+  PracticeEmailVerifyResponse,
   PracticeFlakyError,
   PracticeFlakySuccess,
   RegisterInput,
@@ -121,5 +124,11 @@ export const api = {
         `/api/practice/delay?ms=${encodeURIComponent(String(ms))}`,
         { signal },
       ),
+    email: {
+      config: (signal?: AbortSignal) => call<PracticeEmailConfig>('/api/practice/email/config', { signal }),
+      send: (email: string) => call<PracticeEmailSendResponse | { error: string }>('/api/practice/email/send', post({ email })),
+      verify: (email: string, code: string) =>
+        call<PracticeEmailVerifyResponse | { error: string }>('/api/practice/email/verify', post({ email, code })),
+    },
   },
 };

@@ -93,3 +93,17 @@ export interface PracticeDelayResponse {
   delayMs: number;
   message: string;
 }
+
+export interface PracticeEmailConfig {
+  configured: boolean;
+}
+
+export interface PracticeEmailSendResponse {
+  sent: true;
+  email: string;
+}
+
+export interface PracticeEmailVerifyResponse {
+  verified: true;
+  email: string;
+}

@@ -20,6 +20,7 @@ export type { Plan, Todo } from './types';
 /** この期間リクエストが無いセッションは自分自身を削除する。 */
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const FLAKY_ATTEMPTS_KEY = 'practice_flaky_attempts';
+const EMAIL_VERIFICATION_KEY = 'practice_email_verification';
 
 type TodoRow = { id: number; title: string; done: number; created_at: number };
 type ContactRow = { id: number; first_name: string; last_name: string; username: string; email: string; age: number };
@@ -378,6 +379,21 @@ export class SessionDO extends DurableObject<Env> {
   async resetFlakyAttempts(): Promise<void> {
     await this.touch();
     this.sql.exec('DELETE FROM state WHERE key = ?', FLAKY_ATTEMPTS_KEY);
+  }
+
+  async saveEmailVerification(email: string, code: string): Promise<void> {
+    await this.touch();
+    this.setState(EMAIL_VERIFICATION_KEY, JSON.stringify({ email, code }));
+  }
+
+  async verifyEmailCode(email: string, code: string): Promise<boolean> {
+    await this.touch();
+    const raw = this.getState(EMAIL_VERIFICATION_KEY);
+    if (!raw) return false;
+    const saved = JSON.parse(raw) as { email: string; code: string };
+    if (saved.email !== email || saved.code !== code) return false;
+    this.sql.exec('DELETE FROM state WHERE key = ?', EMAIL_VERIFICATION_KEY);
+    return true;
   }
 
   // --- テスト支援 ---
