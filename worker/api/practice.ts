@@ -2,6 +2,7 @@ import { deliverVerificationEmail, isEmailDeliveryConfigured } from '../email';
 import {
   PRACTICE_DEFAULT_DELAY_MS,
   PRACTICE_MAX_DELAY_MS,
+  PRACTICE_ROOM_ID_PATTERN,
   type PracticeData,
   type PracticeDelayResponse,
   type PracticeEmailConfig,
@@ -9,10 +10,14 @@ import {
   type PracticeEmailVerifyResponse,
   type PracticeFlakyError,
   type PracticeFlakySuccess,
+  type PracticeRoomApproval,
+  type PracticeRoomMessage,
+  type PracticeRoomState,
 } from '../types';
 import { type ApiHandler, badRequest, json, methodNotAllowed, readJson, str } from './http';
 
 const DELAY_MS_ERROR = `ms must be an integer between 0 and ${PRACTICE_MAX_DELAY_MS}`;
+const ROOM_ID_ERROR = 'Room ID must be 4-64 characters using letters, numbers, - or _';
 
 function parseDelayMs(url: URL): number | null {
   const values = url.searchParams.getAll('ms');
@@ -49,7 +54,16 @@ function generateVerificationCode(): string {
   return String(values[0]! % 1_000_000).padStart(6, '0');
 }
 
-export const handlePractice: ApiHandler = async ({ path, method, request, env, url, session }) => {
+function parseRoomId(encoded: string): string | null {
+  try {
+    const roomId = decodeURIComponent(encoded);
+    return PRACTICE_ROOM_ID_PATTERN.test(roomId) ? roomId : null;
+  } catch {
+    return null;
+  }
+}
+
+export const handlePractice: ApiHandler = async ({ path, method, request, env, url, session, sid }) => {
   if (path === '/api/practice/data') {
     if (method !== 'GET') return methodNotAllowed('GET');
     return json({
@@ -124,6 +138,51 @@ export const handlePractice: ApiHandler = async ({ path, method, request, env, u
     const verified = await session.verifyEmailCode(email, code);
     if (!verified) return badRequest('Invalid verification code');
     return json({ verified: true, email } satisfies PracticeEmailVerifyResponse);
+  }
+
+  const roomMatch = path.match(/^\/api\/practice\/rooms\/([^/]*)(?:\/(messages|approval))?$/);
+  if (roomMatch) {
+    const subroute = roomMatch[2];
+    if (subroute === undefined) {
+      if (method !== 'GET') return methodNotAllowed('GET');
+      const roomId = parseRoomId(roomMatch[1] ?? '');
+      if (roomId === null) return badRequest(ROOM_ID_ERROR);
+      const room = env.SESSIONS.get(env.SESSIONS.idFromName(`room:${roomId}`));
+      return json((await room.getRoomState(roomId, sid)) satisfies PracticeRoomState);
+    }
+
+    if (subroute === 'messages') {
+      if (method !== 'POST') return methodNotAllowed('POST');
+      const roomId = parseRoomId(roomMatch[1] ?? '');
+      if (roomId === null) return badRequest(ROOM_ID_ERROR);
+      const body = await readJson(request);
+      const author = str(body, 'author');
+      const text = str(body, 'text');
+      if (!author) return badRequest('Display name is required');
+      if (!text) return badRequest('Message is required');
+      const room = env.SESSIONS.get(env.SESSIONS.idFromName(`room:${roomId}`));
+      return json((await room.addRoomMessage(author, text)) satisfies PracticeRoomMessage, 201);
+    }
+
+    if (subroute === 'approval') {
+      if (method !== 'POST') return methodNotAllowed('POST');
+      const roomId = parseRoomId(roomMatch[1] ?? '');
+      if (roomId === null) return badRequest(ROOM_ID_ERROR);
+      const body = await readJson(request);
+      const action = str(body, 'action');
+      const actor = str(body, 'actor');
+      if (action !== 'request' && action !== 'approve') {
+        return badRequest('action must be "request" or "approve"');
+      }
+      if (!actor) return badRequest('Display name is required');
+      const room = env.SESSIONS.get(env.SESSIONS.idFromName(`room:${roomId}`));
+      if (action === 'request') {
+        return json((await room.requestRoomApproval(actor, sid)) satisfies PracticeRoomApproval);
+      }
+      const outcome = await room.approveRoomRequest(actor, sid);
+      if (!outcome.ok) return json({ error: outcome.error }, outcome.status);
+      return json(outcome.approval satisfies PracticeRoomApproval);
+    }
   }
 
   return null;

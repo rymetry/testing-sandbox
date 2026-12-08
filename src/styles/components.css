@@ -1305,12 +1305,18 @@ figcaption {
 [data-testid='fetch-error']:not(:empty),
 [data-testid='flaky-error']:not(:empty),
 [data-testid='delay-error']:not(:empty),
-[data-testid='email-verify-error']:not(:empty) {
+[data-testid='email-verify-error']:not(:empty),
+[data-testid='collab-error']:not(:empty) {
   margin-top: var(--space-3);
 }
 
-[data-testid='fetched-items'] {
+[data-testid='fetched-items'],
+[data-testid='room-messages'] {
   margin-top: var(--space-3);
+}
+
+[data-testid='room-messages']:empty {
+  min-height: 1px;
 }
 
 .dropzone {

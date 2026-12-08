@@ -25,6 +25,7 @@ import { ToastrPage } from './pages/overlays/ToastrPage';
 import { TooltipPage } from './pages/overlays/TooltipPage';
 import { WindowPage } from './pages/overlays/WindowPage';
 import { ClockPage } from './pages/practice/ClockPage';
+import { CollabPage } from './pages/practice/CollabPage';
 import { DynamicPage } from './pages/practice/DynamicPage';
 import { EmailPage } from './pages/practice/EmailPage';
 import { FramesPage } from './pages/practice/FramesPage';
@@ -68,6 +69,7 @@ const SHELL_PAGES: Array<[string, JSX.Element]> = [
   ['/practice/network', <NetworkPage />],
   ['/practice/clock', <ClockPage />],
   ['/practice/email', <EmailPage />],
+  ['/practice/collab', <CollabPage />],
   ['/unnamed', <UnnamedPage />],
 ];
 

@@ -1,0 +1,384 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent, type JSX } from 'react';
+import { useSearchParams } from 'react-router';
+import { api } from '../../api';
+import type {
+  PracticeRoomApproval,
+  PracticeRoomApprovalAction,
+  PracticeRoomMessage,
+  PracticeRoomState,
+} from '../../types';
+import { PageLayout } from '../../ui/PageLayout';
+import { formatApprovalStatus, generateRoomId, validateRoomSetup } from './collab';
+
+const POLL_INTERVAL_MS = 1000;
+
+function extractError(data: unknown): string | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const record = data as Record<string, unknown>;
+  return typeof record.error === 'string' && record.error.length > 0 ? record.error : null;
+}
+
+function isRoomApproval(data: unknown): data is PracticeRoomApproval {
+  if (typeof data !== 'object' || data === null) return false;
+  const record = data as Record<string, unknown>;
+  return (
+    (record.state === 'idle' || record.state === 'pending' || record.state === 'approved') &&
+    (record.requester === null || typeof record.requester === 'string') &&
+    (record.approver === null || typeof record.approver === 'string') &&
+    typeof record.canApprove === 'boolean'
+  );
+}
+
+function isRoomMessage(data: unknown): data is PracticeRoomMessage {
+  if (typeof data !== 'object' || data === null) return false;
+  const record = data as Record<string, unknown>;
+  return (
+    typeof record.id === 'number' &&
+    typeof record.author === 'string' &&
+    typeof record.text === 'string' &&
+    typeof record.createdAt === 'number'
+  );
+}
+
+function isRoomState(data: unknown): data is PracticeRoomState {
+  if (typeof data !== 'object' || data === null) return false;
+  const record = data as Record<string, unknown>;
+  return (
+    typeof record.roomId === 'string' &&
+    isRoomApproval(record.approval) &&
+    Array.isArray(record.messages) &&
+    record.messages.every(isRoomMessage)
+  );
+}
+
+export function CollabPage(): JSX.Element {
+  const [searchParams] = useSearchParams();
+  const [roomIdInput, setRoomIdInput] = useState(() => searchParams.get('room') ?? '');
+  const [displayNameInput, setDisplayNameInput] = useState('');
+  const [joinedRoomId, setJoinedRoomId] = useState<string | null>(null);
+  const [roomState, setRoomState] = useState<PracticeRoomState | null>(null);
+  const [messageInput, setMessageInput] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const mountedRef = useRef(true);
+  const versionRef = useRef(0);
+  const pollAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      versionRef.current += 1;
+      pollAbortRef.current?.abort();
+      pollAbortRef.current = null;
+    };
+  }, []);
+
+  const fetchLatestRoom = useCallback(async (roomId: string): Promise<PracticeRoomState | null> => {
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
+    const targetVersion = ++versionRef.current;
+    const response = await api.practice.rooms.get(roomId);
+    if (!mountedRef.current || targetVersion !== versionRef.current) return null;
+    if (response.status === 200 && isRoomState(response.data)) {
+      setRoomState(response.data);
+      return response.data;
+    }
+    setError(extractError(response.data) ?? 'Could not load room');
+    return null;
+  }, []);
+
+  const pollRoomSilently = useCallback(async (roomId: string): Promise<void> => {
+    pollAbortRef.current?.abort();
+    const controller = new AbortController();
+    pollAbortRef.current = controller;
+    const startVersion = versionRef.current;
+    const response = await api.practice.rooms.get(roomId, controller.signal).catch(() => null);
+    if (pollAbortRef.current === controller) {
+      pollAbortRef.current = null;
+    }
+    if (!response || !mountedRef.current || startVersion !== versionRef.current) return;
+    if (response.status === 200 && isRoomState(response.data)) {
+      setRoomState(response.data);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!joinedRoomId) return;
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const startPolling = (): void => {
+      if (timer !== null || document.visibilityState === 'hidden') return;
+      timer = setInterval(() => {
+        if (document.visibilityState === 'hidden') return;
+        void pollRoomSilently(joinedRoomId);
+      }, POLL_INTERVAL_MS);
+    };
+
+    const stopPolling = (): void => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState === 'hidden') {
+        stopPolling();
+        pollAbortRef.current?.abort();
+        pollAbortRef.current = null;
+      } else {
+        void pollRoomSilently(joinedRoomId);
+        startPolling();
+      }
+    };
+
+    startPolling();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      stopPolling();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      pollAbortRef.current?.abort();
+      pollAbortRef.current = null;
+    };
+  }, [joinedRoomId, pollRoomSilently]);
+
+  function handleGenerateRoom(): void {
+    setRoomIdInput(generateRoomId());
+    setError(null);
+  }
+
+  async function handleJoinRoom(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    const validated = validateRoomSetup(roomIdInput, displayNameInput);
+    if (!validated.ok) {
+      setError(validated.error);
+      return;
+    }
+
+    setError(null);
+    setBusy(true);
+    try {
+      const loaded = await fetchLatestRoom(validated.roomId);
+      if (!mountedRef.current || !loaded) return;
+      setRoomIdInput(validated.roomId);
+      setDisplayNameInput(validated.displayName);
+      setJoinedRoomId(validated.roomId);
+    } catch {
+      if (!mountedRef.current) return;
+      setError('Could not join room');
+    } finally {
+      if (mountedRef.current) {
+        setBusy(false);
+      }
+    }
+  }
+
+  async function handleApproval(action: PracticeRoomApprovalAction): Promise<void> {
+    if (!joinedRoomId) return;
+    const actor = displayNameInput.trim();
+    if (!actor) {
+      setError('Display name is required');
+      return;
+    }
+
+    setError(null);
+    setBusy(true);
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
+    versionRef.current += 1;
+
+    try {
+      const response = await api.practice.rooms.approval(joinedRoomId, action, actor);
+      if (!mountedRef.current) return;
+      if (response.status === 200 && isRoomApproval(response.data)) {
+        const updatedApproval = response.data;
+        setRoomState((prev) => (prev ? { ...prev, approval: updatedApproval } : prev));
+        await fetchLatestRoom(joinedRoomId);
+        return;
+      }
+      setError(extractError(response.data) ?? 'Could not update approval');
+    } catch {
+      if (!mountedRef.current) return;
+      setError('Could not update approval');
+    } finally {
+      if (mountedRef.current) {
+        setBusy(false);
+      }
+    }
+  }
+
+  async function handleSendMessage(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (!joinedRoomId) return;
+    const actor = displayNameInput.trim();
+    if (!actor) {
+      setError('Display name is required');
+      return;
+    }
+    const text = messageInput.trim();
+    if (!text) {
+      setError('Message is required');
+      return;
+    }
+
+    setError(null);
+    setBusy(true);
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
+    versionRef.current += 1;
+
+    try {
+      const response = await api.practice.rooms.sendMessage(joinedRoomId, actor, text);
+      if (!mountedRef.current) return;
+      if (response.status === 201 && isRoomMessage(response.data)) {
+        setMessageInput('');
+        await fetchLatestRoom(joinedRoomId);
+        return;
+      }
+      setError(extractError(response.data) ?? 'Could not send message');
+    } catch {
+      if (!mountedRef.current) return;
+      setError('Could not send message');
+    } finally {
+      if (mountedRef.current) {
+        setBusy(false);
+      }
+    }
+  }
+
+  async function handleRefreshRoom(): Promise<void> {
+    if (!joinedRoomId) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await fetchLatestRoom(joinedRoomId);
+    } catch {
+      if (!mountedRef.current) return;
+      setError('Could not load room');
+    } finally {
+      if (mountedRef.current) {
+        setBusy(false);
+      }
+    }
+  }
+
+  return (
+    <PageLayout
+      title="Shared room"
+      intro="複数の独立したブラウザセッションで同じ Room ID に参加し、リアルタイムのチャットと別セッション間での承認ハンドオフを練習するページです。"
+      size="medium"
+    >
+      <section aria-labelledby="room-setup-title" className="card" data-testid="room-setup">
+        <h2 id="room-setup-title">Room setup</h2>
+        <form className="stack stack-wide" noValidate onSubmit={(event) => void handleJoinRoom(event)}>
+          <div className="field">
+            <label htmlFor="room-id-input">Room ID</label>
+            <input
+              id="room-id-input"
+              name="roomId"
+              type="text"
+              autoComplete="off"
+              data-testid="room-id-input"
+              value={roomIdInput}
+              onChange={(event) => setRoomIdInput(event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="display-name-input">Display name</label>
+            <input
+              id="display-name-input"
+              name="displayName"
+              type="text"
+              autoComplete="off"
+              data-testid="display-name-input"
+              value={displayNameInput}
+              onChange={(event) => setDisplayNameInput(event.target.value)}
+            />
+          </div>
+          <div className="row">
+            <button type="submit" className="btn-primary" data-testid="join-room" disabled={busy}>
+              Join room
+            </button>
+            <button type="button" data-testid="generate-room" disabled={busy} onClick={handleGenerateRoom}>
+              Generate room
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <div data-testid="collab-error">
+        {error ? (
+          <p role="alert" className="error">
+            {error}
+          </p>
+        ) : null}
+      </div>
+
+      {joinedRoomId !== null && roomState !== null ? (
+        <>
+          <section aria-labelledby="approval-handoff-title" className="card" data-testid="approval-region">
+            <h2 id="approval-handoff-title">Approval handoff</h2>
+            <p className="muted">
+              承認申請は別のセッションからのみ承認できます。同一セッションで表示名を変えても自己承認はできません。
+            </p>
+            <div className="row">
+              <button
+                type="button"
+                className="btn-primary"
+                data-testid="request-approval"
+                disabled={busy}
+                onClick={() => void handleApproval('request')}
+              >
+                Request approval
+              </button>
+              <button
+                type="button"
+                data-testid="approve-request"
+                disabled={busy}
+                onClick={() => void handleApproval('approve')}
+              >
+                Approve request
+              </button>
+            </div>
+            <p role="status" aria-label="Approval status" className="result" data-testid="approval-status">
+              {formatApprovalStatus(roomState.approval)}
+            </p>
+          </section>
+
+          <section aria-labelledby="room-chat-title" className="card" data-testid="room-chat-region">
+            <h2 id="room-chat-title">Room chat</h2>
+            <form className="stack stack-wide" noValidate onSubmit={(event) => void handleSendMessage(event)}>
+              <div className="field">
+                <label htmlFor="room-message-input">Message</label>
+                <input
+                  id="room-message-input"
+                  name="message"
+                  type="text"
+                  autoComplete="off"
+                  data-testid="room-message-input"
+                  value={messageInput}
+                  onChange={(event) => setMessageInput(event.target.value)}
+                />
+              </div>
+              <div className="row">
+                <button type="submit" className="btn-primary" data-testid="send-room-message" disabled={busy}>
+                  Send message
+                </button>
+                <button type="button" data-testid="refresh-room" disabled={busy} onClick={() => void handleRefreshRoom()}>
+                  Refresh room
+                </button>
+              </div>
+            </form>
+            <ul aria-label="Messages" className="todo-list" data-testid="room-messages">
+              {roomState.messages.map((item) => (
+                <li key={item.id}>{`${item.author}: ${item.text}`}</li>
+              ))}
+            </ul>
+          </section>
+        </>
+      ) : null}
+    </PageLayout>
+  );
+}

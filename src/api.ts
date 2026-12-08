@@ -15,6 +15,10 @@ import type {
   PracticeEmailVerifyResponse,
   PracticeFlakyError,
   PracticeFlakySuccess,
+  PracticeRoomApproval,
+  PracticeRoomApprovalAction,
+  PracticeRoomMessage,
+  PracticeRoomState,
   RegisterInput,
   Todo,
   UploadedFile,
@@ -137,6 +141,20 @@ export const api = {
         callPractice<PracticeEmailSendResponse | { error: string }>('/api/practice/email/send', post({ email })),
       verify: (email: string, code: string) =>
         callPractice<PracticeEmailVerifyResponse | { error: string }>('/api/practice/email/verify', post({ email, code })),
+    },
+    rooms: {
+      get: (roomId: string, signal?: AbortSignal) =>
+        call<PracticeRoomState | { error: string }>(`/api/practice/rooms/${encodeURIComponent(roomId)}`, { signal }),
+      sendMessage: (roomId: string, author: string, text: string) =>
+        call<PracticeRoomMessage | { error: string }>(
+          `/api/practice/rooms/${encodeURIComponent(roomId)}/messages`,
+          post({ author, text }),
+        ),
+      approval: (roomId: string, action: PracticeRoomApprovalAction, actor: string) =>
+        call<PracticeRoomApproval | { error: string }>(
+          `/api/practice/rooms/${encodeURIComponent(roomId)}/approval`,
+          post({ action, actor }),
+        ),
     },
   },
 };

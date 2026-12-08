@@ -16,6 +16,11 @@ export type {
   PracticeEmailVerifyResponse,
   PracticeFlakyError,
   PracticeFlakySuccess,
+  PracticeRoomApproval,
+  PracticeRoomApprovalAction,
+  PracticeRoomApprovalState,
+  PracticeRoomMessage,
+  PracticeRoomState,
   RegisterInput,
   Todo,
   UploadedFile,
@@ -26,4 +31,6 @@ export {
   FORM_IDS,
   PRACTICE_DEFAULT_DELAY_MS,
   PRACTICE_MAX_DELAY_MS,
+  PRACTICE_ROOM_ID_PATTERN,
+  PRACTICE_ROOM_MAX_MESSAGES,
 } from '../worker/types';

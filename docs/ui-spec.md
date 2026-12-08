@@ -425,6 +425,22 @@
   - Send code は `POST /api/practice/email/send` を呼び出し、6 桁数字コード自体は画面上に一切表示しない。
   - Verify code は現在の "Email" 入力値と "Verification code" 入力値を組にして `POST /api/practice/email/verify` へ送り、成功すると入力中のコード欄をクリアして `"Verified <email>"` を表示する。
 
+### `/practice/collab`
+
+- **サイドバーリンク**: "Shared room"
+- **要素**:
+  - `heading` "Shared room"（level 1）
+  - `region` "Room setup"（`textbox` "Room ID"、`textbox` "Display name"、`button` "Join room"、`button` "Generate room"）
+  - 参加後に表示される `region` "Approval handoff"（`status` "Approval status"、`button` "Request approval"、`button` "Approve request"）
+  - 参加後に表示される `region` "Room chat"（`textbox` "Message"、`button` "Send message"、`button` "Refresh room"、`list` "Messages"）
+  - 失敗時 `alert`（未入力、Room ID 形式違反、自己承認拒否、未申請時の承認、通信エラー）
+- **data-testid**: `room-setup`, `room-id-input`, `display-name-input`, `join-room`, `generate-room`, `approval-region`, `approval-status`, `request-approval`, `approve-request`, `room-chat-region`, `room-messages`, `room-message-input`, `send-room-message`, `refresh-room`, `collab-error`
+- **振る舞い**:
+  - 初回描画時に URL の `?room=<id>` があれば "Room ID" 入力欄へ初期反映する。"Generate room" は `^[A-Za-z0-9_-]{4,64}$` を満たす新しい Room ID を "Room ID" に設定する。
+  - "Join room" でルーム状態（`GET /api/practice/rooms/:roomId`）を取得して参加し、参加中は 1 秒間隔の自動ポーリング（ページ非表示時は停止）と操作直後の即時再取得で別セッションの投稿・承認をリロードなしで反映する。
+  - "Approval status" は `"No request yet"`（`idle`）、`"Pending approval from <requester>"`（`pending`）、`"Approved by <approver>"`（`approved`）を表示する。同一セッションからの自己承認は表示名を変えても `400` `alert` `"Approver must be a different session"` で拒否される。
+  - "Messages" の各 `listitem` は `"<author>: <text>"` 形式で古い順に表示され、最大 50 件まで保持される。
+
 ### `/unnamed`
 
 - **サイドバーリンク**: "Unnamed elements"
@@ -455,4 +471,4 @@
 - **ナビゲーション**: ナビ外・共通シェル付き（トップバー表記: `"Workspace / Page not found"`）
 - **要素**: `heading` "Page not found"
 - **data-testid**: なし
-- **振る舞い**: クライアント側の 404（上記 32 ルートと完全一致しないパス。大文字小文字違いや末尾スラッシュ付きを含む）。
+- **振る舞い**: クライアント側の 404（上記 33 ルートと完全一致しないパス。大文字小文字違いや末尾スラッシュ付きを含む）。
