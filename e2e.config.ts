@@ -1,8 +1,8 @@
 import { web } from '@e2e-dev/web';
-import type { E2EConfig } from 'e2e';
+import { defineConfig } from 'e2e';
 
 // デプロイされるものと同じビルド済みの成果物を対象にする（npm run test:e2e が先に vite build する）。
-export default {
+export default defineConfig({
   tests: 'tests/e2e/**/*.e2e.ts',
   targets: [
     {
@@ -15,4 +15,4 @@ export default {
       },
     },
   ],
-} satisfies E2EConfig;
+});
