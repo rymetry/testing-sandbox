@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type JSX } from 'react';
 import { useSearchParams } from 'react-router';
 import { api } from '../../api';
-import type {
-  PracticeRoomApproval,
-  PracticeRoomApprovalAction,
-  PracticeRoomMessage,
-  PracticeRoomState,
+import {
+  PRACTICE_ROOM_MAX_MESSAGES,
+  type PracticeRoomApproval,
+  type PracticeRoomApprovalAction,
+  type PracticeRoomMessage,
+  type PracticeRoomState,
 } from '../../types';
 import { PageLayout } from '../../ui/PageLayout';
 import { formatApprovalStatus, generateRoomId, validateRoomSetup } from './collab';
@@ -51,6 +52,11 @@ function isRoomState(data: unknown): data is PracticeRoomState {
   );
 }
 
+function appendRoomMessage(messages: PracticeRoomMessage[], created: PracticeRoomMessage): PracticeRoomMessage[] {
+  if (messages.some((item) => item.id === created.id)) return messages;
+  return [...messages, created].slice(-PRACTICE_ROOM_MAX_MESSAGES);
+}
+
 export function CollabPage(): JSX.Element {
   const [searchParams] = useSearchParams();
   const [roomIdInput, setRoomIdInput] = useState(() => searchParams.get('room') ?? '');
@@ -62,6 +68,8 @@ export function CollabPage(): JSX.Element {
   const [busy, setBusy] = useState(false);
 
   const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+  const joinedRoomIdRef = useRef<string | null>(null);
   const versionRef = useRef(0);
   const pollAbortRef = useRef<AbortController | null>(null);
 
@@ -69,27 +77,45 @@ export function CollabPage(): JSX.Element {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      busyRef.current = false;
       versionRef.current += 1;
       pollAbortRef.current?.abort();
       pollAbortRef.current = null;
     };
   }, []);
 
-  const fetchLatestRoom = useCallback(async (roomId: string): Promise<PracticeRoomState | null> => {
+  const setActionBusy = useCallback((next: boolean): void => {
+    busyRef.current = next;
+    setBusy(next);
+  }, []);
+
+  const fetchLatestRoom = useCallback(async (roomId: string, fallbackError: string): Promise<PracticeRoomState | null> => {
     pollAbortRef.current?.abort();
     pollAbortRef.current = null;
     const targetVersion = ++versionRef.current;
-    const response = await api.practice.rooms.get(roomId);
+    const response = await api.practice.rooms.get(roomId).catch(() => null);
     if (!mountedRef.current || targetVersion !== versionRef.current) return null;
-    if (response.status === 200 && isRoomState(response.data)) {
+    if (response && response.status === 200 && !response.invalidJson && isRoomState(response.data)) {
       setRoomState(response.data);
       return response.data;
     }
-    setError(extractError(response.data) ?? 'Could not load room');
+    setError(extractError(response?.data) ?? fallbackError);
     return null;
   }, []);
 
+  const syncLatestRoomAfterMutation = useCallback(async (roomId: string): Promise<void> => {
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
+    const targetVersion = ++versionRef.current;
+    const response = await api.practice.rooms.get(roomId).catch(() => null);
+    if (!mountedRef.current || targetVersion !== versionRef.current || joinedRoomIdRef.current !== roomId) return;
+    if (response && response.status === 200 && !response.invalidJson && isRoomState(response.data)) {
+      setRoomState(response.data);
+    }
+  }, []);
+
   const pollRoomSilently = useCallback(async (roomId: string): Promise<void> => {
+    if (busyRef.current || joinedRoomIdRef.current !== roomId) return;
     pollAbortRef.current?.abort();
     const controller = new AbortController();
     pollAbortRef.current = controller;
@@ -98,8 +124,9 @@ export function CollabPage(): JSX.Element {
     if (pollAbortRef.current === controller) {
       pollAbortRef.current = null;
     }
-    if (!response || !mountedRef.current || startVersion !== versionRef.current) return;
-    if (response.status === 200 && isRoomState(response.data)) {
+    if (!response || !mountedRef.current || busyRef.current) return;
+    if (joinedRoomIdRef.current !== roomId || startVersion !== versionRef.current) return;
+    if (response.status === 200 && !response.invalidJson && isRoomState(response.data)) {
       setRoomState(response.data);
     }
   }, []);
@@ -158,19 +185,21 @@ export function CollabPage(): JSX.Element {
     }
 
     setError(null);
-    setBusy(true);
+    setActionBusy(true);
     try {
-      const loaded = await fetchLatestRoom(validated.roomId);
+      const previousRoomId = joinedRoomIdRef.current;
+      const loaded = await fetchLatestRoom(validated.roomId, 'Could not join room');
       if (!mountedRef.current || !loaded) return;
+      joinedRoomIdRef.current = validated.roomId;
       setRoomIdInput(validated.roomId);
       setDisplayNameInput(validated.displayName);
       setJoinedRoomId(validated.roomId);
-    } catch {
-      if (!mountedRef.current) return;
-      setError('Could not join room');
+      if (previousRoomId !== null && previousRoomId !== validated.roomId) {
+        setMessageInput('');
+      }
     } finally {
       if (mountedRef.current) {
-        setBusy(false);
+        setActionBusy(false);
       }
     }
   }
@@ -184,7 +213,7 @@ export function CollabPage(): JSX.Element {
     }
 
     setError(null);
-    setBusy(true);
+    setActionBusy(true);
     pollAbortRef.current?.abort();
     pollAbortRef.current = null;
     versionRef.current += 1;
@@ -192,10 +221,10 @@ export function CollabPage(): JSX.Element {
     try {
       const response = await api.practice.rooms.approval(joinedRoomId, action, actor);
       if (!mountedRef.current) return;
-      if (response.status === 200 && isRoomApproval(response.data)) {
+      if (response.status === 200 && !response.invalidJson && isRoomApproval(response.data)) {
         const updatedApproval = response.data;
         setRoomState((prev) => (prev ? { ...prev, approval: updatedApproval } : prev));
-        await fetchLatestRoom(joinedRoomId);
+        await syncLatestRoomAfterMutation(joinedRoomId);
         return;
       }
       setError(extractError(response.data) ?? 'Could not update approval');
@@ -204,7 +233,7 @@ export function CollabPage(): JSX.Element {
       setError('Could not update approval');
     } finally {
       if (mountedRef.current) {
-        setBusy(false);
+        setActionBusy(false);
       }
     }
   }
@@ -224,7 +253,7 @@ export function CollabPage(): JSX.Element {
     }
 
     setError(null);
-    setBusy(true);
+    setActionBusy(true);
     pollAbortRef.current?.abort();
     pollAbortRef.current = null;
     versionRef.current += 1;
@@ -232,9 +261,11 @@ export function CollabPage(): JSX.Element {
     try {
       const response = await api.practice.rooms.sendMessage(joinedRoomId, actor, text);
       if (!mountedRef.current) return;
-      if (response.status === 201 && isRoomMessage(response.data)) {
+      if (response.status === 201 && !response.invalidJson && isRoomMessage(response.data)) {
+        const created = response.data;
         setMessageInput('');
-        await fetchLatestRoom(joinedRoomId);
+        setRoomState((prev) => (prev ? { ...prev, messages: appendRoomMessage(prev.messages, created) } : prev));
+        await syncLatestRoomAfterMutation(joinedRoomId);
         return;
       }
       setError(extractError(response.data) ?? 'Could not send message');
@@ -243,7 +274,7 @@ export function CollabPage(): JSX.Element {
       setError('Could not send message');
     } finally {
       if (mountedRef.current) {
-        setBusy(false);
+        setActionBusy(false);
       }
     }
   }
@@ -251,15 +282,12 @@ export function CollabPage(): JSX.Element {
   async function handleRefreshRoom(): Promise<void> {
     if (!joinedRoomId) return;
     setError(null);
-    setBusy(true);
+    setActionBusy(true);
     try {
-      await fetchLatestRoom(joinedRoomId);
-    } catch {
-      if (!mountedRef.current) return;
-      setError('Could not load room');
+      await fetchLatestRoom(joinedRoomId, 'Could not load room');
     } finally {
       if (mountedRef.current) {
-        setBusy(false);
+        setActionBusy(false);
       }
     }
   }

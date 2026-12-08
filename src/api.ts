@@ -144,14 +144,14 @@ export const api = {
     },
     rooms: {
       get: (roomId: string, signal?: AbortSignal) =>
-        call<PracticeRoomState | { error: string }>(`/api/practice/rooms/${encodeURIComponent(roomId)}`, { signal }),
+        callPractice<PracticeRoomState | { error: string }>(`/api/practice/rooms/${encodeURIComponent(roomId)}`, { signal }),
       sendMessage: (roomId: string, author: string, text: string) =>
-        call<PracticeRoomMessage | { error: string }>(
+        callPractice<PracticeRoomMessage | { error: string }>(
           `/api/practice/rooms/${encodeURIComponent(roomId)}/messages`,
           post({ author, text }),
         ),
       approval: (roomId: string, action: PracticeRoomApprovalAction, actor: string) =>
-        call<PracticeRoomApproval | { error: string }>(
+        callPractice<PracticeRoomApproval | { error: string }>(
           `/api/practice/rooms/${encodeURIComponent(roomId)}/approval`,
           post({ action, actor }),
         ),

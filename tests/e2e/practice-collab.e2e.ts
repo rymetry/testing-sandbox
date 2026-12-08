@@ -20,9 +20,17 @@ test('exchanges room chat messages and completes cross-session approval handoff 
   await expect(screen.getByRole('heading', 'Shared room', { level: 1 })).toBeVisible();
 
   const setup = screen.getByRole('region', 'Room setup');
+  const collabError = screen.getByTestId('collab-error').getByRole('alert');
+
+  await setup.getByRole('button', 'Join room').click();
+  await expect(collabError).toHaveText('Room ID is required');
+
   await setup.getByRole('button', 'Generate room').click();
   const roomId = await setup.getByRole('textbox', 'Room ID').inputValue();
   expect(roomId).toMatch(/^[A-Za-z0-9_-]{4,64}$/);
+
+  await setup.getByRole('button', 'Join room').click();
+  await expect(collabError).toHaveText('Display name is required');
 
   await setup.getByRole('textbox', 'Display name').fill('Alice');
   await setup.getByRole('button', 'Join room').click();
@@ -32,6 +40,9 @@ test('exchanges room chat messages and completes cross-session approval handoff 
   await expect(aliceApproval.getByRole('status', 'Approval status')).toHaveText('No request yet');
   await expect(aliceChat.getByRole('list', 'Messages')).toBeVisible();
   await expect(aliceChat.getByRole('list', 'Messages').getByRole('listitem')).toHaveCount(0);
+
+  await aliceChat.getByRole('button', 'Send message').click();
+  await expect(collabError).toHaveText('Message is required');
 
   await using host = await launch(web(), { app: { url: app.baseUrl } });
   const peer = await host.newSession();
@@ -55,6 +66,7 @@ test('exchanges room chat messages and completes cross-session approval handoff 
   await peerChat.getByRole('textbox', 'Message').fill('Ready to review');
   await peerChat.getByRole('button', 'Send message').click();
 
+  await aliceChat.getByRole('button', 'Refresh room').click();
   await expect(aliceChat.getByRole('list', 'Messages').getByRole('listitem')).toHaveText([
     'Alice: Hello from Alice',
     'Bob: Ready to review',
@@ -66,12 +78,42 @@ test('exchanges room chat messages and completes cross-session approval handoff 
 
   await setup.getByRole('textbox', 'Display name').fill('Bob');
   await aliceApproval.getByRole('button', 'Approve request').click();
-  await expect(screen.getByTestId('collab-error').getByRole('alert')).toHaveText(
-    'Approver must be a different session',
-  );
+  await expect(collabError).toHaveText('Approver must be a different session');
   await expect(aliceApproval.getByRole('status', 'Approval status')).toHaveText('Pending approval from Alice');
 
   await peerApproval.getByRole('button', 'Approve request').click();
   await expect(peerApproval.getByRole('status', 'Approval status')).toHaveText('Approved by Bob');
   await expect(aliceApproval.getByRole('status', 'Approval status')).toHaveText('Approved by Bob');
+});
+
+test('keeps saved message and approval state without false error alert when follow-up room GET fails with non-JSON 502', async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await app.open('/practice/collab');
+
+  const setup = screen.getByRole('region', 'Room setup');
+  await setup.getByRole('button', 'Generate room').click();
+  await setup.getByRole('textbox', 'Display name').fill('Alice');
+  await setup.getByRole('button', 'Join room').click();
+
+  const approval = screen.getByRole('region', 'Approval handoff');
+  const chat = screen.getByRole('region', 'Room chat');
+  await expect(approval.getByRole('status', 'Approval status')).toHaveText('No request yet');
+
+  await browser.route({ method: 'GET', url: '**/api/practice/rooms/*' }, async (route) => {
+    await route.fulfill({ status: 502, contentType: 'text/html', body: '<html>Bad gateway</html>' });
+  });
+
+  await chat.getByRole('textbox', 'Message').fill('Saved despite follow-up 502');
+  await chat.getByRole('button', 'Send message').click();
+  await expect(chat.getByRole('list', 'Messages').getByRole('listitem')).toHaveText([
+    'Alice: Saved despite follow-up 502',
+  ]);
+  await expect(screen.getByTestId('collab-error').getByRole('alert')).toHaveCount(0);
+
+  await approval.getByRole('button', 'Request approval').click();
+  await expect(approval.getByRole('status', 'Approval status')).toHaveText('Pending approval from Alice');
+  await expect(screen.getByTestId('collab-error').getByRole('alert')).toHaveCount(0);
 });
