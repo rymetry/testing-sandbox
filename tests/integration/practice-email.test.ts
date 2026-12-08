@@ -11,6 +11,8 @@ interface ReceivedMail {
   subject: string;
   code: string;
   text: string;
+  method: string | undefined;
+  contentType: string | undefined;
 }
 
 describe('practice email endpoints (unconfigured default Worker)', () => {
@@ -54,6 +56,7 @@ describe('practice email endpoints (configured EMAIL_API_URL Worker)', () => {
   let workerServer: ViteDevServer;
   let configuredBaseUrl = '';
   let nextMailStatus = 202;
+  let destroyNextSocket = false;
   const inbox: ReceivedMail[] = [];
 
   function configuredClient(sid: string = crypto.randomUUID()) {
@@ -71,11 +74,21 @@ describe('practice email endpoints (configured EMAIL_API_URL Worker)', () => {
   beforeAll(async () => {
     mailServer = createHttpServer((req, res) => {
       void (async () => {
+        if (destroyNextSocket) {
+          destroyNextSocket = false;
+          req.socket.destroy();
+          return;
+        }
         const status = nextMailStatus;
         nextMailStatus = 202;
         const raw = await text(req);
         if (status >= 200 && status < 300) {
-          inbox.push(JSON.parse(raw) as ReceivedMail);
+          const parsed = JSON.parse(raw) as Omit<ReceivedMail, 'method' | 'contentType'>;
+          inbox.push({
+            ...parsed,
+            method: req.method,
+            contentType: req.headers['content-type'],
+          });
         }
         res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ status }));
       })();
@@ -112,7 +125,7 @@ describe('practice email endpoints (configured EMAIL_API_URL Worker)', () => {
     }
   });
 
-  it('sends a 6-digit code without exposing it in the response and preserves the previous code when resend fails with 502', async () => {
+  it('sends a JSON POST with a 6-digit code, overwrites on 2xx resend, and preserves the saved code on 502 HTTP or network failure', async () => {
     const api = configuredClient();
     await expectJson(await api('GET', '/api/practice/email/config'), 200, { configured: true });
 
@@ -121,32 +134,56 @@ describe('practice email endpoints (configured EMAIL_API_URL Worker)', () => {
       email: 'first@example.test',
     });
 
+    await expectJson(await api('POST', '/api/practice/email/send', { email: 'first@example.test' }), 200, {
+      sent: true,
+      email: 'first@example.test',
+    });
+
     const delivered = inbox.filter((item) => item.to === 'first@example.test');
-    expect(delivered).toHaveLength(1);
+    expect(delivered).toHaveLength(2);
     const firstMail = delivered[0]!;
-    expect(firstMail.subject).toBe('Your verification code');
-    expect(firstMail.code).toMatch(/^\d{6}$/);
-    expect(firstMail.text).toBe(`Code: ${firstMail.code}`);
+    const secondMail = delivered[1]!;
+    expect(secondMail.method).toBe('POST');
+    expect(secondMail.contentType).toBe('application/json');
+    expect(secondMail.subject).toBe('Your verification code');
+    expect(secondMail.code).toMatch(/^\d{6}$/);
+    expect(secondMail.text).toBe(`Code: ${secondMail.code}`);
+
+    if (firstMail.code !== secondMail.code) {
+      await expectJson(
+        await api('POST', '/api/practice/email/verify', { email: 'first@example.test', code: firstMail.code }),
+        400,
+        { error: 'Invalid verification code' },
+      );
+    }
 
     nextMailStatus = 500;
     await expectJson(await api('POST', '/api/practice/email/send', { email: 'first@example.test' }), 502, {
       error: 'Could not send verification code',
     });
 
+    destroyNextSocket = true;
+    await expectJson(await api('POST', '/api/practice/email/send', { email: 'first@example.test' }), 502, {
+      error: 'Could not send verification code',
+    });
+
     await expectJson(
-      await api('POST', '/api/practice/email/verify', { email: 'first@example.test', code: firstMail.code }),
+      await api('POST', '/api/practice/email/verify', {
+        email: '  first@example.test  ',
+        code: `  ${secondMail.code}  `,
+      }),
       200,
       { verified: true, email: 'first@example.test' },
     );
 
     await expectJson(
-      await api('POST', '/api/practice/email/verify', { email: 'first@example.test', code: firstMail.code }),
+      await api('POST', '/api/practice/email/verify', { email: 'first@example.test', code: secondMail.code }),
       400,
       { error: 'Invalid verification code' },
     );
   });
 
-  it('does not consume the saved code on recipient mismatch, wrong code, or cross-session attempt', async () => {
+  it('does not consume the saved code on empty inputs, recipient mismatch, wrong code, or cross-session attempt', async () => {
     const owner = configuredClient();
     const stranger = configuredClient();
 
@@ -157,6 +194,14 @@ describe('practice email endpoints (configured EMAIL_API_URL Worker)', () => {
     const code = inbox.filter((item) => item.to === 'owner@example.test').at(-1)!.code;
     const wrongCode = code === '000000' ? '999999' : '000000';
 
+    await expectJson(await owner('POST', '/api/practice/email/verify', { email: '   ', code }), 400, {
+      error: 'Invalid verification code',
+    });
+    await expectJson(
+      await owner('POST', '/api/practice/email/verify', { email: 'owner@example.test', code: '   ' }),
+      400,
+      { error: 'Invalid verification code' },
+    );
     await expectJson(
       await owner('POST', '/api/practice/email/verify', { email: 'different@example.test', code }),
       400,

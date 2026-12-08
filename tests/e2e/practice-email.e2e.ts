@@ -4,7 +4,7 @@ import type config from '../../e2e.config';
 
 const test = base.extend<Record<string, never>, Record<string, never>, typeof config>({});
 
-test('delivers a verification code to the local defineService receiver and verifies it once', async ({
+test('delivers a verification code to the local defineService receiver and verifies it once for the matching recipient', async ({
   app,
   browser,
   screen,
@@ -19,6 +19,10 @@ test('delivers a verification code to the local defineService receiver and verif
   await expect(screen.getByTestId('email-service-mode')).not.toBeVisible();
 
   const sendForm = screen.getByRole('form', 'Send code');
+  await sendForm.getByRole('textbox', 'Email').fill('invalid-email');
+  await sendForm.getByRole('button', 'Send verification code').click();
+  await expect(screen.getByTestId('email-verify-error').getByRole('alert')).toHaveText('Email must contain @');
+
   await sendForm.getByRole('textbox', 'Email').fill(inbox.address);
   await sendForm.getByRole('button', 'Send verification code').click();
 
@@ -31,7 +35,12 @@ test('delivers a verification code to the local defineService receiver and verif
   await expect(screen.getByText(delivered.code, { exact: false })).not.toBeVisible();
 
   const verifyForm = screen.getByRole('form', 'Verify code');
+  await sendForm.getByRole('textbox', 'Email').fill('other@example.test');
   await verifyForm.getByRole('textbox', 'Verification code').fill(delivered.code);
+  await verifyForm.getByRole('button', 'Verify code').click();
+  await expect(screen.getByTestId('email-verify-error').getByRole('alert')).toHaveText('Invalid verification code');
+
+  await sendForm.getByRole('textbox', 'Email').fill(inbox.address);
   await verifyForm.getByRole('button', 'Verify code').click();
 
   await expect(screen.getByRole('status')).toHaveText(`Verified ${inbox.address}`);

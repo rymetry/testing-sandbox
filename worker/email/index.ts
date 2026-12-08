@@ -34,7 +34,9 @@ export async function deliverVerificationEmail(
       body: JSON.stringify(payload),
       signal,
     });
-    return response.ok ? 'sent' : 'failed';
+    const ok = response.ok;
+    await response.body?.cancel();
+    return ok ? 'sent' : 'failed';
   } catch {
     return 'failed';
   }

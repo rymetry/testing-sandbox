@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react';
 import { api } from '../../api';
+import type { PracticeEmailSendResponse, PracticeEmailVerifyResponse } from '../../types';
 import { PageLayout } from '../../ui/PageLayout';
 
 const UNCONFIGURED_NOTICE =
@@ -9,6 +10,18 @@ function extractError(data: unknown): string | null {
   if (typeof data !== 'object' || data === null) return null;
   const record = data as Record<string, unknown>;
   return typeof record.error === 'string' && record.error.length > 0 ? record.error : null;
+}
+
+function isEmailSendSuccess(data: unknown): data is PracticeEmailSendResponse {
+  if (typeof data !== 'object' || data === null) return false;
+  const record = data as Record<string, unknown>;
+  return record.sent === true && typeof record.email === 'string' && record.email.length > 0;
+}
+
+function isEmailVerifySuccess(data: unknown): data is PracticeEmailVerifyResponse {
+  if (typeof data !== 'object' || data === null) return false;
+  const record = data as Record<string, unknown>;
+  return record.verified === true && typeof record.email === 'string' && record.email.length > 0;
 }
 
 export function EmailPage(): JSX.Element {
@@ -26,14 +39,12 @@ export function EmailPage(): JSX.Element {
     const controller = new AbortController();
     void api.practice.email
       .config(controller.signal)
+      .catch(() => null)
       .then((result) => {
-        if (!mountedRef.current) return;
-        if (result.status === 200 && typeof result.data?.configured === 'boolean') {
+        if (!result || !mountedRef.current || result.invalidJson) return;
+        if (result.status === 200 && result.data && 'configured' in result.data && typeof result.data.configured === 'boolean') {
           setConfigured(result.data.configured);
         }
-      })
-      .catch(() => {
-        // 設定確認の通信失敗時は送信操作時の応答でエラーを表示する。
       });
 
     return () => {
@@ -52,7 +63,7 @@ export function EmailPage(): JSX.Element {
       const response = await api.practice.email.send(email);
       if (!mountedRef.current) return;
 
-      if (response.status === 200 && response.data && 'sent' in response.data && response.data.sent) {
+      if (response.status === 200 && !response.invalidJson && isEmailSendSuccess(response.data)) {
         setStatus(`Verification code sent to ${response.data.email}`);
         return;
       }
@@ -78,16 +89,17 @@ export function EmailPage(): JSX.Element {
       const response = await api.practice.email.verify(email, code);
       if (!mountedRef.current) return;
 
-      if (response.status === 200 && response.data && 'verified' in response.data && response.data.verified) {
+      if (response.status === 200 && !response.invalidJson && isEmailVerifySuccess(response.data)) {
         setStatus(`Verified ${response.data.email}`);
         setCode('');
         return;
       }
 
-      setError(extractError(response.data) ?? 'Invalid verification code');
+      const fallback = response.status === 400 ? 'Invalid verification code' : 'Could not verify code';
+      setError(extractError(response.data) ?? fallback);
     } catch {
       if (!mountedRef.current) return;
-      setError('Invalid verification code');
+      setError('Could not verify code');
     } finally {
       if (mountedRef.current) {
         setVerifying(false);

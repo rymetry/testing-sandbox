@@ -45,7 +45,13 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<Result<T>>
 // Practice ページでは非 JSON・プリミティブ JSON・中断応答のモック差し替えも安全に受け止めるため、
 // 例外を投げずにオブジェクト応答だけを data として正規化する専用ヘルパーを使う。
 async function callPractice<T>(path: string, init: RequestInit = {}): Promise<PracticeResult<T>> {
-  const response = await fetch(path, { ...init, credentials: 'same-origin' });
+  let requestInit: RequestInit = { ...init, credentials: 'same-origin' };
+  if (init.body !== undefined && !(init.body instanceof FormData)) {
+    const headers = new Headers(init.headers);
+    headers.set('Content-Type', 'application/json');
+    requestInit = { ...requestInit, headers };
+  }
+  const response = await fetch(path, requestInit);
   const text = await response.text();
   if (!text) return { status: response.status, data: null, invalidJson: false };
   try {
@@ -125,10 +131,12 @@ export const api = {
         { signal },
       ),
     email: {
-      config: (signal?: AbortSignal) => call<PracticeEmailConfig>('/api/practice/email/config', { signal }),
-      send: (email: string) => call<PracticeEmailSendResponse | { error: string }>('/api/practice/email/send', post({ email })),
+      config: (signal?: AbortSignal) =>
+        callPractice<PracticeEmailConfig | { error: string }>('/api/practice/email/config', { signal }),
+      send: (email: string) =>
+        callPractice<PracticeEmailSendResponse | { error: string }>('/api/practice/email/send', post({ email })),
       verify: (email: string, code: string) =>
-        call<PracticeEmailVerifyResponse | { error: string }>('/api/practice/email/verify', post({ email, code })),
+        callPractice<PracticeEmailVerifyResponse | { error: string }>('/api/practice/email/verify', post({ email, code })),
     },
   },
 };

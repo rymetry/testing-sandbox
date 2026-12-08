@@ -4,13 +4,18 @@ import { defineConfig } from 'vite';
 
 export default defineConfig(({ command, isPreview }) => {
   const emailApiUrl = process.env.EMAIL_API_URL?.trim() || undefined;
-  // vite preview はビルド済み wrangler.json を読むため、EMAIL_API_URL 指定時のみ process.env 取り込みを有効化する。
-  if (isPreview && emailApiUrl) {
-    process.env.CLOUDFLARE_INCLUDE_PROCESS_ENV ??= 'true';
-  }
   return {
     plugins: [
       react(),
+      {
+        name: 'preview-email-api-url',
+        configurePreviewServer() {
+          if (emailApiUrl) {
+            // vite preview はビルド済み wrangler.json を読むため、EMAIL_API_URL 指定時のみ process.env 取り込みを有効化する。
+            process.env.CLOUDFLARE_INCLUDE_PROCESS_ENV = 'true';
+          }
+        },
+      },
       cloudflare({
         viteEnvironment: { name: 'worker' },
         // inspector は既定で 9229 番から空きを探して開くため、同時に起動した別のサーバーと取り合って落ちる。E2E（e2e.config.ts）では開かない。
