@@ -186,6 +186,7 @@ export function CollabPage(): JSX.Element {
 
   async function handleJoinRoom(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    if (busyRef.current) return;
     const validated = validateRoomSetup(roomIdInput, displayNameInput);
     if (!validated.ok) {
       setError(validated.error);
@@ -213,7 +214,7 @@ export function CollabPage(): JSX.Element {
   }
 
   async function handleApproval(action: PracticeRoomApprovalAction): Promise<void> {
-    if (!joinedRoomId) return;
+    if (!joinedRoomId || busyRef.current) return;
     const validatedName = validateDisplayName(displayNameInput);
     if (!validatedName.ok) {
       setError(validatedName.error);
@@ -248,7 +249,7 @@ export function CollabPage(): JSX.Element {
 
   async function handleSendMessage(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (!joinedRoomId) return;
+    if (!joinedRoomId || busyRef.current) return;
     const submittedInput = messageInput;
     const validated = validateRoomMessage(displayNameInput, submittedInput);
     if (!validated.ok) {
@@ -284,7 +285,7 @@ export function CollabPage(): JSX.Element {
   }
 
   async function handleRefreshRoom(): Promise<void> {
-    if (!joinedRoomId) return;
+    if (!joinedRoomId || busyRef.current) return;
     setError(null);
     setActionBusy(true);
     try {

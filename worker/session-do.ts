@@ -48,9 +48,10 @@ export type RoomApprovalOutcome =
   | { ok: false; status: 400 | 409; error: string };
 
 /**
- * 訪問者 1 人分の全状態。todo、サインイン中のユーザー、課金プラン、部品ページと練習ページのデータ
- * （連絡先、ボードのカード、フォーム送信、登録ユーザー、パスワード再設定トークン、アップロードしたファイル名、Flaky API の試行回数、メール認証コード）を持つ。
- * 訪問者ごとに別のオブジェクトを使うので、同時にテストしている 2 人が互いのデータを見ることはない。
+ * 訪問者セッション（または共有ルーム用の room:<roomId> インスタンス）の状態。
+ * todo、サインイン中のユーザー、課金プラン、部品ページと練習ページのデータ
+ * （連絡先、ボードのカード、フォーム送信、登録ユーザー、パスワード再設定トークン、アップロードしたファイル名、Flaky API の試行回数、メール認証コード、共有ルーム状態）を持つ。
+ * 共有ルーム用の room:<roomId> インスタンスを除き、訪問者ごとに別のオブジェクトを使うので互いのデータは分離される。
  */
 export class SessionDO extends DurableObject<Env> {
   private readonly sql: SqlStorage;
@@ -493,7 +494,7 @@ export class SessionDO extends DurableObject<Env> {
 
   // --- テスト支援 ---
 
-  /** 新しいセッションの状態に戻す。todo なし、未サインイン、Free プラン、連絡先とカードはシード済み、アカウント・ファイル・Flaky API の試行回数・メール認証コードなし。 */
+  /** 新しいセッションの状態に戻す。todo なし、未サインイン、Free プラン、連絡先とカードはシード済み、アカウント・ファイル・Flaky API の試行回数・メール認証コード・ルーム投稿なし。 */
   async reset(): Promise<void> {
     await this.touch();
     const nextResetEpoch = this.readResetEpoch() + 1;
@@ -511,7 +512,7 @@ export class SessionDO extends DurableObject<Env> {
       this.sql.exec(`DELETE FROM ${table}`);
     }
     this.setState(RESET_EPOCH_KEY, String(nextResetEpoch));
-    // 連絡先・カード・ファイルは id を 1 から振り直し、リセット後も新しいセッションと同じに見せる。todo の id は従来どおり続き番号にする。
+    // 連絡先・カード・ファイル・ルーム投稿は id を 1 から振り直し、リセット後も新しいセッションと同じに見せる。todo の id は従来どおり続き番号にする。
     this.sql.exec("DELETE FROM sqlite_sequence WHERE name IN ('contacts', 'board_cards', 'files', 'room_messages')");
   }
 
