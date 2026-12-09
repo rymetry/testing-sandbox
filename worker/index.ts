@@ -58,7 +58,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   }
 
   const session = env.SESSIONS.get(env.SESSIONS.idFromName(sid));
-  const ctx: ApiContext = { request, url, path: url.pathname, method: request.method, session, sid };
+  const ctx: ApiContext = { request, env, url, path: url.pathname, method: request.method, session, sid };
 
   let response: Response;
   try {

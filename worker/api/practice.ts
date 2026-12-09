@@ -1,12 +1,16 @@
+import { deliverVerificationEmail, isEmailDeliveryConfigured } from '../email';
 import {
   PRACTICE_DEFAULT_DELAY_MS,
   PRACTICE_MAX_DELAY_MS,
   type PracticeData,
   type PracticeDelayResponse,
+  type PracticeEmailConfig,
+  type PracticeEmailSendResponse,
+  type PracticeEmailVerifyResponse,
   type PracticeFlakyError,
   type PracticeFlakySuccess,
 } from '../types';
-import { type ApiHandler, badRequest, json, methodNotAllowed } from './http';
+import { type ApiHandler, badRequest, json, methodNotAllowed, readJson, str } from './http';
 
 const DELAY_MS_ERROR = `ms must be an integer between 0 and ${PRACTICE_MAX_DELAY_MS}`;
 
@@ -36,7 +40,16 @@ function waitForDelay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-export const handlePractice: ApiHandler = async ({ path, method, request, url, session }) => {
+function generateVerificationCode(): string {
+  const limit = 4_294_000_000;
+  const values = new Uint32Array(1);
+  do {
+    crypto.getRandomValues(values);
+  } while (values[0]! >= limit);
+  return String(values[0]! % 1_000_000).padStart(6, '0');
+}
+
+export const handlePractice: ApiHandler = async ({ path, method, request, env, url, session }) => {
   if (path === '/api/practice/data') {
     if (method !== 'GET') return methodNotAllowed('GET');
     return json({
@@ -78,6 +91,39 @@ export const handlePractice: ApiHandler = async ({ path, method, request, url, s
       delayMs: ms,
       message: `Responded after ${ms}ms`,
     } satisfies PracticeDelayResponse);
+  }
+
+  if (path === '/api/practice/email/config') {
+    if (method !== 'GET') return methodNotAllowed('GET');
+    return json({ configured: isEmailDeliveryConfigured(env) } satisfies PracticeEmailConfig);
+  }
+
+  if (path === '/api/practice/email/send') {
+    if (method !== 'POST') return methodNotAllowed('POST');
+    const body = await readJson(request);
+    const email = str(body, 'email');
+    if (!email.includes('@')) return badRequest('Email must contain @');
+    if (!isEmailDeliveryConfigured(env)) return json({ error: 'Email service is not configured' }, 503);
+
+    const resetEpoch = await session.getResetEpoch();
+    const code = generateVerificationCode();
+    const outcome = await deliverVerificationEmail(env, email, code, request.signal);
+    if (outcome !== 'sent') {
+      return json({ error: 'Could not send verification code' }, 502);
+    }
+    await session.saveEmailVerification(email, code, resetEpoch);
+    return json({ sent: true, email } satisfies PracticeEmailSendResponse);
+  }
+
+  if (path === '/api/practice/email/verify') {
+    if (method !== 'POST') return methodNotAllowed('POST');
+    const body = await readJson(request);
+    const email = str(body, 'email');
+    const code = str(body, 'code');
+    if (!email || !code) return badRequest('Invalid verification code');
+    const verified = await session.verifyEmailCode(email, code);
+    if (!verified) return badRequest('Invalid verification code');
+    return json({ verified: true, email } satisfies PracticeEmailVerifyResponse);
   }
 
   return null;

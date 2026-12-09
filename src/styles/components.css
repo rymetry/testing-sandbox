@@ -1304,7 +1304,8 @@ figcaption {
 [data-testid='upload-error']:not(:empty),
 [data-testid='fetch-error']:not(:empty),
 [data-testid='flaky-error']:not(:empty),
-[data-testid='delay-error']:not(:empty) {
+[data-testid='delay-error']:not(:empty),
+[data-testid='email-verify-error']:not(:empty) {
   margin-top: var(--space-3);
 }
 

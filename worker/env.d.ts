@@ -6,6 +6,7 @@ declare global {
     SESSIONS: DurableObjectNamespace<SessionDO>;
     /** ビルド済みのクライアント（index.html、JS、CSS）。 */
     ASSETS: Fetcher;
+    EMAIL_API_URL?: string;
   }
 }
 

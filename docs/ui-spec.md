@@ -409,6 +409,22 @@
   - Token countdown は初期 `"Idle"` で、"Start 60s countdown" を押すと直後に `"Expires in 60s"` となり、`performance.now()` ベースで 1 秒ごとに残り秒数を更新して 0 秒到達で `"Token expired"` になる（`Date.now()` を固定しても経過時間で進行する）。
   - Heartbeat ticker は初期 `"Ticks: 0"` から 500ms ごとに `"Ticks: N"` を加算し、"Reset ticks" で `"Ticks: 0"` に戻して次の 500ms から再開する（500ms 周期の自動読み上げ通知を抑止するため `aria-live="off"` を持つ）。
 
+### `/practice/email`
+
+- **サイドバーリンク**: "Email verification"
+- **要素**:
+  - `heading` "Email verification"（level 1）
+  - `EMAIL_API_URL` 未設定時の案内段落 `"Email delivery service is not configured on this server. Start Testing Sandbox locally with EMAIL_API_URL via e2e services."`（`role="status"` は使わない）
+  - `form` "Send code"（`textbox` "Email"、`button` "Send verification code"）
+  - `form` "Verify code"（`textbox` "Verification code"、`button` "Verify code"）
+  - 成功時 `status`（送信時 `"Verification code sent to <email>"`、検証完了時 `"Verified <email>"`）
+  - 失敗時 `alert`（未設定 `"Email service is not configured"`、形式不正 `"Email must contain @"`、外部送信失敗 `"Could not send verification code"`、不一致・未発行 `"Invalid verification code"`）
+- **data-testid**: `email-service-mode`, `send-code-form`, `verify-email-input`, `send-code`, `verify-code-form`, `verification-code-input`, `verify-code`, `email-verify-status`, `email-verify-error`
+- **振る舞い**:
+  - 初回描画時に `GET /api/practice/email/config` を確認し、未設定（公開環境など `configured: false`）のときのみ案内段落を表示する。
+  - Send code は `POST /api/practice/email/send` を呼び出し、6 桁数字コード自体は画面上に一切表示しない。
+  - Verify code は現在の "Email" 入力値と "Verification code" 入力値を組にして `POST /api/practice/email/verify` へ送り、成功すると入力中のコード欄をクリアして `"Verified <email>"` を表示する。
+
 ### `/unnamed`
 
 - **サイドバーリンク**: "Unnamed elements"
@@ -439,4 +455,4 @@
 - **ナビゲーション**: ナビ外・共通シェル付き（トップバー表記: `"Workspace / Page not found"`）
 - **要素**: `heading` "Page not found"
 - **data-testid**: なし
-- **振る舞い**: クライアント側の 404（上記 31 ルートと完全一致しないパス。大文字小文字違いや末尾スラッシュ付きを含む）。
+- **振る舞い**: クライアント側の 404（上記 32 ルートと完全一致しないパス。大文字小文字違いや末尾スラッシュ付きを含む）。

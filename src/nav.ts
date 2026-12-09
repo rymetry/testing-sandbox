@@ -71,6 +71,7 @@ export const COMPONENT_GROUPS: { label: string; links: NavLink[] }[] = [
       { label: 'Dynamic states', href: '/practice/dynamic', description: '遅延有効化、進捗バー、スクロール追加読み込み' },
       { label: 'Network & retries', href: '/practice/network', description: 'モック差し替え、初回失敗リトライ、遅延 API の待機' },
       { label: 'Clock & timers', href: '/practice/clock', description: 'UTC 営業時間判定、60 秒カウントダウン、500ms ハートビート' },
+      { label: 'Email verification', href: '/practice/email', description: '外部メールサービス連携による 6 桁コード送信と検証' },
       { label: 'Unnamed elements', href: '/unnamed', description: 'わざと名前の無い部品だけのページ' },
     ],
   },

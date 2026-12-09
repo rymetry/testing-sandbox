@@ -3,6 +3,7 @@ import type { SessionDO } from '../session-do';
 /** API モジュールが 1 件のリクエストに応答するのに必要なものすべて。 */
 export interface ApiContext {
   request: Request;
+  env: Env;
   url: URL;
   path: string;
   method: string;
