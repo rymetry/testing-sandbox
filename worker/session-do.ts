@@ -32,7 +32,7 @@ type FileRow = { id: number; name: string; size: number; type: string; uploaded_
 
 /**
  * 訪問者 1 人分の全状態。todo、サインイン中のユーザー、課金プラン、部品ページと練習ページのデータ
- * （連絡先、ボードのカード、フォーム送信、登録ユーザー、パスワード再設定トークン、アップロードしたファイル名、Flaky API の試行回数）を持つ。
+ * （連絡先、ボードのカード、フォーム送信、登録ユーザー、パスワード再設定トークン、アップロードしたファイル名、Flaky API の試行回数、メール認証コード）を持つ。
  * 訪問者ごとに別のオブジェクトを使うので、同時にテストしている 2 人が互いのデータを見ることはない。
  */
 export class SessionDO extends DurableObject<Env> {
@@ -406,7 +406,7 @@ export class SessionDO extends DurableObject<Env> {
 
   // --- テスト支援 ---
 
-  /** 新しいセッションの状態に戻す。todo なし、未サインイン、Free プラン、連絡先とカードはシード済み、アカウント・ファイル・Flaky API の試行回数なし。 */
+  /** 新しいセッションの状態に戻す。todo なし、未サインイン、Free プラン、連絡先とカードはシード済み、アカウント・ファイル・Flaky API の試行回数・メール認証コードなし。 */
   async reset(): Promise<void> {
     await this.touch();
     const nextResetEpoch = this.readResetEpoch() + 1;

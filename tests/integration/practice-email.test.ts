@@ -4,13 +4,11 @@ import { createServer as createHttpServer, type Server as HttpServer } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
-import { cloudflare } from '@cloudflare/vite-plugin';
-import { createServer as createViteServer, type ViteDevServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { unstable_getVarsForDev } from 'wrangler';
 import { preparePreviewEmailDevVars } from '../../vite.config';
 import { client, expectJson } from './client';
-import { createIsolatedWranglerConfig } from './global-setup';
+import { createIsolatedWranglerConfig, startIsolatedWorkerServer } from './global-setup';
 
 interface ReceivedMail {
   to: string;
@@ -125,8 +123,7 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
 
 describe('practice email endpoints (configured EMAIL_API_URL Worker)', () => {
   let mailServer: HttpServer;
-  let workerServer: ViteDevServer;
-  let isolated: ReturnType<typeof createIsolatedWranglerConfig>;
+  let closeWorkerServer: (() => Promise<void>) | undefined;
   let configuredBaseUrl = '';
   let mailPort = 0;
   let nextMailStatus = 202;
@@ -192,32 +189,16 @@ describe('practice email endpoints (configured EMAIL_API_URL Worker)', () => {
     if (!addr || typeof addr === 'string') throw new Error('Mail server failed to bind');
     mailPort = addr.port;
 
-    isolated = createIsolatedWranglerConfig();
-    workerServer = await createViteServer({
-      configFile: false,
+    const started = await startIsolatedWorkerServer({
       cacheDir: 'node_modules/.vite/integration-email',
-      plugins: [
-        cloudflare({
-          viteEnvironment: { name: 'worker' },
-          persistState: false,
-          inspectorPort: false,
-          config: {
-            userConfigPath: isolated.userConfigPath,
-            vars: { EMAIL_API_URL: `http://127.0.0.1:${mailPort}/send` },
-          },
-        }),
-      ],
-      server: { port: 0 },
+      vars: { EMAIL_API_URL: `http://127.0.0.1:${mailPort}/send` },
     });
-    await workerServer.listen();
-    const localUrl = workerServer.resolvedUrls?.local[0];
-    if (!localUrl) throw new Error('Configured integration server has no local URL');
-    configuredBaseUrl = localUrl;
+    configuredBaseUrl = started.baseUrl;
+    closeWorkerServer = started.close;
   });
 
   afterAll(async () => {
-    await workerServer?.close();
-    isolated?.cleanup();
+    await closeWorkerServer?.();
     if (mailServer?.listening) {
       mailServer.close();
       await once(mailServer, 'close');

@@ -24,6 +24,7 @@ export function preparePreviewEmailDevVars(
 ): (() => void) | undefined {
   if (!Object.hasOwn(env, 'EMAIL_API_URL')) return undefined;
   const emailApiUrl = env.EMAIL_API_URL?.trim() || undefined;
+  const content = emailApiUrl ? `EMAIL_API_URL=${quoteDotDevVar(emailApiUrl)}\n` : '';
   mkdirSync(workerOutDir, { recursive: true });
   const devVarsPath = resolve(workerOutDir, '.dev.vars');
   const backupPath = resolve(workerOutDir, `.dev.vars.preview-${process.pid}-${crypto.randomUUID()}`);
@@ -31,7 +32,7 @@ export function preparePreviewEmailDevVars(
   if (hadExisting) {
     renameSync(devVarsPath, backupPath);
   }
-  writeFileSync(devVarsPath, emailApiUrl ? `EMAIL_API_URL=${quoteDotDevVar(emailApiUrl)}\n` : '', 'utf8');
+  writeFileSync(devVarsPath, content, 'utf8');
 
   let restored = false;
   const restore = () => {
