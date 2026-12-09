@@ -1,9 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { PRACTICE_ROOM_MAX_MESSAGES, type PracticeRoomState } from '../../worker/types';
+import {
+  PRACTICE_ROOM_MAX_AUTHOR_LENGTH,
+  PRACTICE_ROOM_MAX_MESSAGE_LENGTH,
+  PRACTICE_ROOM_MAX_MESSAGES,
+  type PracticeRoomState,
+} from '../../worker/types';
 import { client, expectJson } from './client';
 
 const ROOM_ID_ERROR = 'Room ID must be 4-64 characters using letters, numbers, - or _';
+const DISPLAY_NAME_MAX_LENGTH_ERROR = `Display name must be ${PRACTICE_ROOM_MAX_AUTHOR_LENGTH} characters or fewer`;
+const MESSAGE_MAX_LENGTH_ERROR = `Message must be ${PRACTICE_ROOM_MAX_MESSAGE_LENGTH} characters or fewer`;
 
 describe('practice shared room endpoints', () => {
   it('enforces Room ID length and character boundaries and 405 method guards across room routes', async () => {
@@ -74,6 +81,15 @@ describe('practice shared room endpoints', () => {
       { error: 'Display name is required' },
     );
 
+    await expectJson(
+      await sessionA('POST', `/api/practice/rooms/${roomId}/approval`, {
+        action: 'request',
+        actor: 'A'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH + 1),
+      }),
+      400,
+      { error: DISPLAY_NAME_MAX_LENGTH_ERROR },
+    );
+
     const requestRes = await sessionA('POST', `/api/practice/rooms/${roomId}/approval`, {
       action: 'request',
       actor: '  Alice  ',
@@ -115,6 +131,15 @@ describe('practice shared room endpoints', () => {
     );
 
     await expectJson(
+      await sessionB('POST', `/api/practice/rooms/${roomId}/approval`, {
+        action: 'approve',
+        actor: 'B'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH + 1),
+      }),
+      400,
+      { error: DISPLAY_NAME_MAX_LENGTH_ERROR },
+    );
+
+    await expectJson(
       await sessionB('POST', `/api/practice/rooms/${roomId}/approval`, { action: 'approve', actor: 'Alice' }),
       200,
       {
@@ -138,7 +163,7 @@ describe('practice shared room endpoints', () => {
     });
   });
 
-  it('validates message fields, isolates rooms, and retains at most the latest 50 messages in oldest-first order', async () => {
+  it('enforces display name and message length limits, isolates rooms, and reads back 50 max-length messages', async () => {
     const sessionA = client();
     const sessionB = client();
     const roomId = `chat-${randomUUID().slice(0, 8)}`;
@@ -150,24 +175,53 @@ describe('practice shared room endpoints', () => {
       { error: 'Display name is required' },
     );
     await expectJson(
+      await sessionA('POST', `/api/practice/rooms/${roomId}/messages`, {
+        author: 'A'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH + 1),
+        text: 'hello',
+      }),
+      400,
+      { error: DISPLAY_NAME_MAX_LENGTH_ERROR },
+    );
+    await expectJson(
       await sessionA('POST', `/api/practice/rooms/${roomId}/messages`, { author: 'Alice', text: '   ' }),
       400,
       { error: 'Message is required' },
     );
+    await expectJson(
+      await sessionA('POST', `/api/practice/rooms/${roomId}/messages`, {
+        author: 'Alice',
+        text: 'M'.repeat(PRACTICE_ROOM_MAX_MESSAGE_LENGTH + 1),
+      }),
+      400,
+      { error: MESSAGE_MAX_LENGTH_ERROR },
+    );
 
+    await expectJson(await sessionA('GET', `/api/practice/rooms/${roomId}`), 200, {
+      roomId,
+      approval: { state: 'idle', requester: null, approver: null, canApprove: false },
+      messages: [],
+    });
+
+    const maxAuthorA = `A${'a'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH - 1)}`;
+    const maxAuthorB = `B${'b'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH - 1)}`;
     const totalSent = PRACTICE_ROOM_MAX_MESSAGES + 2;
     for (let index = 1; index <= totalSent; index += 1) {
       const sender = index % 2 === 1 ? sessionA : sessionB;
-      const author = index % 2 === 1 ? 'Alice' : 'Bob';
+      const author = index % 2 === 1 ? maxAuthorA : maxAuthorB;
+      const prefix = `msg-${String(index).padStart(2, '0')}-`;
+      const text = `${prefix}${'x'.repeat(PRACTICE_ROOM_MAX_MESSAGE_LENGTH - prefix.length)}`;
+      expect(author).toHaveLength(PRACTICE_ROOM_MAX_AUTHOR_LENGTH);
+      expect(text).toHaveLength(PRACTICE_ROOM_MAX_MESSAGE_LENGTH);
+
       const response = await sender('POST', `/api/practice/rooms/${roomId}/messages`, {
         author: `  ${author}  `,
-        text: `  msg-${index}  `,
+        text: `  ${text}  `,
       });
       expect(response.status).toBe(201);
       const created = (await response.json()) as { id: number; author: string; text: string; createdAt: number };
       expect(created.id).toBe(index);
       expect(created.author).toBe(author);
-      expect(created.text).toBe(`msg-${index}`);
+      expect(created.text).toBe(text);
       expect(typeof created.createdAt).toBe('number');
     }
 
@@ -175,9 +229,11 @@ describe('practice shared room endpoints', () => {
     expect(roomRes.status).toBe(200);
     const room = (await roomRes.json()) as PracticeRoomState;
     expect(room.messages).toHaveLength(PRACTICE_ROOM_MAX_MESSAGES);
-    expect(room.messages.map((item) => item.text)).toEqual(
-      Array.from({ length: PRACTICE_ROOM_MAX_MESSAGES }, (_, idx) => `msg-${idx + 3}`),
+    expect(room.messages.map((item) => item.id)).toEqual(
+      Array.from({ length: PRACTICE_ROOM_MAX_MESSAGES }, (_, idx) => idx + 3),
     );
+    expect(room.messages.every((item) => item.author.length === PRACTICE_ROOM_MAX_AUTHOR_LENGTH)).toBe(true);
+    expect(room.messages.every((item) => item.text.length === PRACTICE_ROOM_MAX_MESSAGE_LENGTH)).toBe(true);
 
     await expectJson(await sessionA('GET', `/api/practice/rooms/${otherRoomId}`), 200, {
       roomId: otherRoomId,

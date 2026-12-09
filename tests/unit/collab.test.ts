@@ -1,14 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DISPLAY_NAME_MAX_LENGTH_ERROR,
+  MESSAGE_MAX_LENGTH_ERROR,
   ROOM_ID_ERROR,
   formatApprovalStatus,
   generateRoomId,
+  validateDisplayName,
+  validateRoomMessage,
   validateRoomSetup,
 } from '../../src/pages/practice/collab';
-import { PRACTICE_ROOM_ID_PATTERN } from '../../src/types';
+import {
+  PRACTICE_ROOM_ID_PATTERN,
+  PRACTICE_ROOM_MAX_AUTHOR_LENGTH,
+  PRACTICE_ROOM_MAX_MESSAGE_LENGTH,
+} from '../../src/types';
 
 describe('shared room helpers', () => {
-  it('trims valid room setup inputs and accepts exact 4 and 64 character Room ID boundaries', () => {
+  it('trims valid room setup inputs and accepts exact 4 and 64 character Room ID and Display name boundaries', () => {
     expect(validateRoomSetup('  abcd  ', '  Alice  ')).toEqual({
       ok: true,
       roomId: 'abcd',
@@ -16,15 +24,17 @@ describe('shared room helpers', () => {
     });
 
     const maxRoomId = 'A_9-'.repeat(16);
+    const maxDisplayName = 'N'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH);
     expect(maxRoomId).toHaveLength(64);
-    expect(validateRoomSetup(maxRoomId, 'Bob')).toEqual({
+    expect(maxDisplayName).toHaveLength(64);
+    expect(validateRoomSetup(maxRoomId, `  ${maxDisplayName}  `)).toEqual({
       ok: true,
       roomId: maxRoomId,
-      displayName: 'Bob',
+      displayName: maxDisplayName,
     });
   });
 
-  it('rejects empty inputs, 3 and 65 character boundaries, and disallowed characters', () => {
+  it('rejects empty inputs, Room ID and Display name length boundaries, and disallowed characters', () => {
     expect(validateRoomSetup('   ', 'Alice')).toEqual({
       ok: false,
       error: 'Room ID is required',
@@ -40,6 +50,42 @@ describe('shared room helpers', () => {
     expect(validateRoomSetup('room-1', '   ')).toEqual({
       ok: false,
       error: 'Display name is required',
+    });
+
+    expect(validateRoomSetup('room-1', 'N'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH + 1))).toEqual({
+      ok: false,
+      error: DISPLAY_NAME_MAX_LENGTH_ERROR,
+    });
+    expect(validateDisplayName('N'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH + 1))).toEqual({
+      ok: false,
+      error: DISPLAY_NAME_MAX_LENGTH_ERROR,
+    });
+  });
+
+  it('validates room message author and text at exact 64 and 500 character boundaries', () => {
+    const exactAuthor = 'A'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH);
+    const exactMessage = 'M'.repeat(PRACTICE_ROOM_MAX_MESSAGE_LENGTH);
+    expect(validateRoomMessage(` ${exactAuthor} `, ` ${exactMessage} `)).toEqual({
+      ok: true,
+      author: exactAuthor,
+      text: exactMessage,
+    });
+
+    expect(validateRoomMessage('   ', 'hello')).toEqual({
+      ok: false,
+      error: 'Display name is required',
+    });
+    expect(validateRoomMessage('A'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH + 1), 'hello')).toEqual({
+      ok: false,
+      error: DISPLAY_NAME_MAX_LENGTH_ERROR,
+    });
+    expect(validateRoomMessage('Alice', '   ')).toEqual({
+      ok: false,
+      error: 'Message is required',
+    });
+    expect(validateRoomMessage('Alice', 'M'.repeat(PRACTICE_ROOM_MAX_MESSAGE_LENGTH + 1))).toEqual({
+      ok: false,
+      error: MESSAGE_MAX_LENGTH_ERROR,
     });
   });
 

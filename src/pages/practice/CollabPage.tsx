@@ -9,7 +9,13 @@ import {
   type PracticeRoomState,
 } from '../../types';
 import { PageLayout } from '../../ui/PageLayout';
-import { formatApprovalStatus, generateRoomId, validateRoomSetup } from './collab';
+import {
+  formatApprovalStatus,
+  generateRoomId,
+  validateDisplayName,
+  validateRoomMessage,
+  validateRoomSetup,
+} from './collab';
 
 const POLL_INTERVAL_MS = 1000;
 
@@ -115,19 +121,21 @@ export function CollabPage(): JSX.Element {
   }, []);
 
   const pollRoomSilently = useCallback(async (roomId: string): Promise<void> => {
-    if (busyRef.current || joinedRoomIdRef.current !== roomId) return;
-    pollAbortRef.current?.abort();
+    if (busyRef.current || joinedRoomIdRef.current !== roomId || pollAbortRef.current !== null) return;
     const controller = new AbortController();
     pollAbortRef.current = controller;
     const startVersion = versionRef.current;
-    const response = await api.practice.rooms.get(roomId, controller.signal).catch(() => null);
-    if (pollAbortRef.current === controller) {
-      pollAbortRef.current = null;
-    }
-    if (!response || !mountedRef.current || busyRef.current) return;
-    if (joinedRoomIdRef.current !== roomId || startVersion !== versionRef.current) return;
-    if (response.status === 200 && !response.invalidJson && isRoomState(response.data)) {
-      setRoomState(response.data);
+    try {
+      const response = await api.practice.rooms.get(roomId, controller.signal).catch(() => null);
+      if (!response || !mountedRef.current || busyRef.current) return;
+      if (joinedRoomIdRef.current !== roomId || startVersion !== versionRef.current) return;
+      if (response.status === 200 && !response.invalidJson && isRoomState(response.data)) {
+        setRoomState(response.data);
+      }
+    } finally {
+      if (pollAbortRef.current === controller) {
+        pollAbortRef.current = null;
+      }
     }
   }, []);
 
@@ -206,9 +214,9 @@ export function CollabPage(): JSX.Element {
 
   async function handleApproval(action: PracticeRoomApprovalAction): Promise<void> {
     if (!joinedRoomId) return;
-    const actor = displayNameInput.trim();
-    if (!actor) {
-      setError('Display name is required');
+    const validatedName = validateDisplayName(displayNameInput);
+    if (!validatedName.ok) {
+      setError(validatedName.error);
       return;
     }
 
@@ -219,7 +227,7 @@ export function CollabPage(): JSX.Element {
     versionRef.current += 1;
 
     try {
-      const response = await api.practice.rooms.approval(joinedRoomId, action, actor);
+      const response = await api.practice.rooms.approval(joinedRoomId, action, validatedName.displayName);
       if (!mountedRef.current) return;
       if (response.status === 200 && !response.invalidJson && isRoomApproval(response.data)) {
         const updatedApproval = response.data;
@@ -241,14 +249,10 @@ export function CollabPage(): JSX.Element {
   async function handleSendMessage(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (!joinedRoomId) return;
-    const actor = displayNameInput.trim();
-    if (!actor) {
-      setError('Display name is required');
-      return;
-    }
-    const text = messageInput.trim();
-    if (!text) {
-      setError('Message is required');
+    const submittedInput = messageInput;
+    const validated = validateRoomMessage(displayNameInput, submittedInput);
+    if (!validated.ok) {
+      setError(validated.error);
       return;
     }
 
@@ -259,11 +263,11 @@ export function CollabPage(): JSX.Element {
     versionRef.current += 1;
 
     try {
-      const response = await api.practice.rooms.sendMessage(joinedRoomId, actor, text);
+      const response = await api.practice.rooms.sendMessage(joinedRoomId, validated.author, validated.text);
       if (!mountedRef.current) return;
       if (response.status === 201 && !response.invalidJson && isRoomMessage(response.data)) {
         const created = response.data;
-        setMessageInput('');
+        setMessageInput((current) => (current === submittedInput ? '' : current));
         setRoomState((prev) => (prev ? { ...prev, messages: appendRoomMessage(prev.messages, created) } : prev));
         await syncLatestRoomAfterMutation(joinedRoomId);
         return;

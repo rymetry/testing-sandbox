@@ -110,6 +110,8 @@ export interface PracticeEmailVerifyResponse {
 
 export const PRACTICE_ROOM_ID_PATTERN = /^[A-Za-z0-9_-]{4,64}$/;
 export const PRACTICE_ROOM_MAX_MESSAGES = 50;
+export const PRACTICE_ROOM_MAX_AUTHOR_LENGTH = 64;
+export const PRACTICE_ROOM_MAX_MESSAGE_LENGTH = 500;
 
 export type PracticeRoomApprovalState = 'idle' | 'pending' | 'approved';
 export type PracticeRoomApprovalAction = 'request' | 'approve';

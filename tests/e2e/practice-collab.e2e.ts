@@ -86,6 +86,72 @@ test('exchanges room chat messages and completes cross-session approval handoff 
   await expect(aliceApproval.getByRole('status', 'Approval status')).toHaveText('Approved by Bob');
 });
 
+test('continues syncing when room GET takes over 1s and preserves a new draft typed while message send is in flight', async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await app.open('/practice/collab');
+
+  const setup = screen.getByRole('region', 'Room setup');
+  await setup.getByRole('button', 'Generate room').click();
+  const roomId = await setup.getByRole('textbox', 'Room ID').inputValue();
+  await setup.getByRole('textbox', 'Display name').fill('Alice');
+  await setup.getByRole('button', 'Join room').click();
+
+  const approval = screen.getByRole('region', 'Approval handoff');
+  const chat = screen.getByRole('region', 'Room chat');
+  const messageTextbox = chat.getByRole('textbox', 'Message');
+  await expect(approval.getByRole('status', 'Approval status')).toHaveText('No request yet');
+
+  let notifyIntercepted!: () => void;
+  let releaseSend!: () => void;
+  const sendIntercepted = new Promise<void>((resolve) => {
+    notifyIntercepted = resolve;
+  });
+  const sendReleased = new Promise<void>((resolve) => {
+    releaseSend = resolve;
+  });
+
+  await browser.route({ method: 'POST', url: '**/api/practice/rooms/*/messages' }, async (route) => {
+    notifyIntercepted();
+    await sendReleased;
+    await route.continue();
+  });
+
+  await messageTextbox.fill('First message');
+  await chat.getByRole('button', 'Send message').click();
+  await sendIntercepted;
+
+  await messageTextbox.fill('Next draft typed in flight');
+  releaseSend();
+
+  await expect(chat.getByRole('list', 'Messages').getByRole('listitem')).toHaveText(['Alice: First message']);
+  await expect(messageTextbox).toHaveValue('Next draft typed in flight');
+
+  await browser.unroute({ method: 'POST', url: '**/api/practice/rooms/*/messages' });
+
+  await browser.route({ method: 'GET', url: '**/api/practice/rooms/*' }, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1400));
+    await route.continue();
+  });
+
+  const peerApprovalRes = await fetch(
+    new URL(`/api/practice/rooms/${encodeURIComponent(roomId)}/approval`, app.baseUrl),
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Session-Id': 'peer_slow_poll_session',
+      },
+      body: JSON.stringify({ action: 'request', actor: 'Bob' }),
+    },
+  );
+  expect(peerApprovalRes.status).toBe(200);
+
+  await expect(approval.getByRole('status', 'Approval status')).toHaveText('Pending approval from Bob');
+});
+
 test('keeps saved message and approval state without false error alert when follow-up room GET fails with non-JSON 502', async ({
   app,
   browser,

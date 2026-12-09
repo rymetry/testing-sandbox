@@ -3,6 +3,8 @@ import {
   PRACTICE_DEFAULT_DELAY_MS,
   PRACTICE_MAX_DELAY_MS,
   PRACTICE_ROOM_ID_PATTERN,
+  PRACTICE_ROOM_MAX_AUTHOR_LENGTH,
+  PRACTICE_ROOM_MAX_MESSAGE_LENGTH,
   type PracticeData,
   type PracticeDelayResponse,
   type PracticeEmailConfig,
@@ -18,6 +20,8 @@ import { type ApiHandler, badRequest, json, methodNotAllowed, readJson, str } fr
 
 const DELAY_MS_ERROR = `ms must be an integer between 0 and ${PRACTICE_MAX_DELAY_MS}`;
 const ROOM_ID_ERROR = 'Room ID must be 4-64 characters using letters, numbers, - or _';
+const DISPLAY_NAME_MAX_LENGTH_ERROR = `Display name must be ${PRACTICE_ROOM_MAX_AUTHOR_LENGTH} characters or fewer`;
+const MESSAGE_MAX_LENGTH_ERROR = `Message must be ${PRACTICE_ROOM_MAX_MESSAGE_LENGTH} characters or fewer`;
 
 function parseDelayMs(url: URL): number | null {
   const values = url.searchParams.getAll('ms');
@@ -159,7 +163,9 @@ export const handlePractice: ApiHandler = async ({ path, method, request, env, u
       const author = str(body, 'author');
       const text = str(body, 'text');
       if (!author) return badRequest('Display name is required');
+      if (author.length > PRACTICE_ROOM_MAX_AUTHOR_LENGTH) return badRequest(DISPLAY_NAME_MAX_LENGTH_ERROR);
       if (!text) return badRequest('Message is required');
+      if (text.length > PRACTICE_ROOM_MAX_MESSAGE_LENGTH) return badRequest(MESSAGE_MAX_LENGTH_ERROR);
       const room = env.SESSIONS.get(env.SESSIONS.idFromName(`room:${roomId}`));
       return json((await room.addRoomMessage(author, text)) satisfies PracticeRoomMessage, 201);
     }
@@ -175,6 +181,7 @@ export const handlePractice: ApiHandler = async ({ path, method, request, env, u
         return badRequest('action must be "request" or "approve"');
       }
       if (!actor) return badRequest('Display name is required');
+      if (actor.length > PRACTICE_ROOM_MAX_AUTHOR_LENGTH) return badRequest(DISPLAY_NAME_MAX_LENGTH_ERROR);
       const room = env.SESSIONS.get(env.SESSIONS.idFromName(`room:${roomId}`));
       if (action === 'request') {
         return json((await room.requestRoomApproval(actor, sid)) satisfies PracticeRoomApproval);

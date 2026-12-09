@@ -433,13 +433,13 @@
   - `region` "Room setup"（`textbox` "Room ID"、`textbox` "Display name"、`button` "Join room"、`button` "Generate room"）
   - 参加後に表示される `region` "Approval handoff"（`status` "Approval status"、`button` "Request approval"、`button` "Approve request"）
   - 参加後に表示される `region` "Room chat"（`textbox` "Message"、`button` "Send message"、`button` "Refresh room"、`list` "Messages"）
-  - 失敗時 `alert`（未入力、Room ID 形式違反、自己承認拒否、未申請時の承認、通信エラー）
+  - 失敗時 `alert`（未入力、Room ID 形式違反、表示名 64 文字超、メッセージ 500 文字超、自己承認拒否、未申請時の承認、通信エラー）
 - **data-testid**: `room-setup`, `room-id-input`, `display-name-input`, `join-room`, `generate-room`, `approval-region`, `approval-status`, `request-approval`, `approve-request`, `room-chat-region`, `room-messages`, `room-message-input`, `send-room-message`, `refresh-room`, `collab-error`
 - **振る舞い**:
-  - 初回描画時に URL の `?room=<id>` があれば "Room ID" 入力欄へ初期反映する。"Generate room" は `^[A-Za-z0-9_-]{4,64}$` を満たす新しい Room ID を "Room ID" に設定する。
-  - "Join room" でルーム状態（`GET /api/practice/rooms/:roomId`）を取得して参加し、参加中は 1 秒間隔の自動ポーリング（ページ非表示時は停止）と操作直後の即時再取得で別セッションの投稿・承認をリロードなしで反映する。
+  - 初回描画時に URL の `?room=<id>` があれば "Room ID" 入力欄へ初期反映する。"Generate room" は `^[A-Za-z0-9_-]{4,64}$` を満たす新しい Room ID を "Room ID" に設定する。表示名（"Display name"）は前後空白を除いて 1〜64 文字。
+  - "Join room" でルーム状態（`GET /api/practice/rooms/:roomId`）を取得して参加し、参加中は 1 秒間隔の自動ポーリング（前回ポーリングが進行中なら中断せずスキップ、ページ非表示時は停止）と操作直後の即時再取得で別セッションの投稿・承認をリロードなしで反映する。
   - "Approval status" は `"No request yet"`（`idle`）、`"Pending approval from <requester>"`（`pending`）、`"Approved by <approver>"`（`approved`）を表示する。同一セッションからの自己承認は表示名を変えても `400` `alert` `"Approver must be a different session"` で拒否される。
-  - "Messages" の各 `listitem` は `"<author>: <text>"` 形式で古い順に表示され、最大 50 件まで保持される。
+  - "Message" は前後空白を除いて 1〜500 文字で、送信完了時に現在の入力値が送信開始時点と同じ場合のみ入力欄を空にする（送信中に書いた次の下書きは保持する）。"Messages" の各 `listitem` は `"<author>: <text>"` 形式で古い順に表示され、最大 50 件まで保持される。
 
 ### `/unnamed`
 
