@@ -25,12 +25,24 @@ describe('shared room helpers', () => {
 
     const maxRoomId = 'A_9-'.repeat(16);
     const maxDisplayName = 'N'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH);
+    const maxEmojiDisplayName = '😀'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH);
+    const mixedDisplayName = `${'a'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH - 1)}😀`;
     expect(maxRoomId).toHaveLength(64);
     expect(maxDisplayName).toHaveLength(64);
+    expect(maxEmojiDisplayName.length).toBe(128);
     expect(validateRoomSetup(maxRoomId, `  ${maxDisplayName}  `)).toEqual({
       ok: true,
       roomId: maxRoomId,
       displayName: maxDisplayName,
+    });
+    expect(validateRoomSetup(maxRoomId, `  ${maxEmojiDisplayName}  `)).toEqual({
+      ok: true,
+      roomId: maxRoomId,
+      displayName: maxEmojiDisplayName,
+    });
+    expect(validateDisplayName(mixedDisplayName)).toEqual({
+      ok: true,
+      displayName: mixedDisplayName,
     });
   });
 
@@ -60,15 +72,38 @@ describe('shared room helpers', () => {
       ok: false,
       error: DISPLAY_NAME_MAX_LENGTH_ERROR,
     });
+    expect(validateDisplayName('😀'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH + 1))).toEqual({
+      ok: false,
+      error: DISPLAY_NAME_MAX_LENGTH_ERROR,
+    });
+    expect(validateDisplayName(`${'a'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH)}😀`)).toEqual({
+      ok: false,
+      error: DISPLAY_NAME_MAX_LENGTH_ERROR,
+    });
   });
 
-  it('validates room message author and text at exact 64 and 500 character boundaries', () => {
+  it('validates room message author and text at exact 64 and 500 Unicode code point boundaries', () => {
     const exactAuthor = 'A'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH);
     const exactMessage = 'M'.repeat(PRACTICE_ROOM_MAX_MESSAGE_LENGTH);
     expect(validateRoomMessage(` ${exactAuthor} `, ` ${exactMessage} `)).toEqual({
       ok: true,
       author: exactAuthor,
       text: exactMessage,
+    });
+
+    const emojiAuthor = '😀'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH);
+    const emojiMessage = '😀'.repeat(PRACTICE_ROOM_MAX_MESSAGE_LENGTH);
+    expect(validateRoomMessage(` ${emojiAuthor} `, ` ${emojiMessage} `)).toEqual({
+      ok: true,
+      author: emojiAuthor,
+      text: emojiMessage,
+    });
+
+    const mixedMessage = `${'m'.repeat(PRACTICE_ROOM_MAX_MESSAGE_LENGTH - 1)}😀`;
+    expect(validateRoomMessage('Alice', mixedMessage)).toEqual({
+      ok: true,
+      author: 'Alice',
+      text: mixedMessage,
     });
 
     expect(validateRoomMessage('   ', 'hello')).toEqual({
@@ -79,11 +114,23 @@ describe('shared room helpers', () => {
       ok: false,
       error: DISPLAY_NAME_MAX_LENGTH_ERROR,
     });
+    expect(validateRoomMessage('😀'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH + 1), 'hello')).toEqual({
+      ok: false,
+      error: DISPLAY_NAME_MAX_LENGTH_ERROR,
+    });
     expect(validateRoomMessage('Alice', '   ')).toEqual({
       ok: false,
       error: 'Message is required',
     });
     expect(validateRoomMessage('Alice', 'M'.repeat(PRACTICE_ROOM_MAX_MESSAGE_LENGTH + 1))).toEqual({
+      ok: false,
+      error: MESSAGE_MAX_LENGTH_ERROR,
+    });
+    expect(validateRoomMessage('Alice', '😀'.repeat(PRACTICE_ROOM_MAX_MESSAGE_LENGTH + 1))).toEqual({
+      ok: false,
+      error: MESSAGE_MAX_LENGTH_ERROR,
+    });
+    expect(validateRoomMessage('Alice', `${'m'.repeat(PRACTICE_ROOM_MAX_MESSAGE_LENGTH)}😀`)).toEqual({
       ok: false,
       error: MESSAGE_MAX_LENGTH_ERROR,
     });

@@ -28,6 +28,7 @@ export type {
 export {
   COLUMN_IDS,
   COLUMN_NAMES,
+  exceedsCodePointLimit,
   FORM_IDS,
   PRACTICE_DEFAULT_DELAY_MS,
   PRACTICE_MAX_DELAY_MS,

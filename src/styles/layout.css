@@ -301,6 +301,7 @@ body:has(#app[data-embed='true']) {
 
 #main {
   grid-area: main;
+  min-width: 0;
   width: 100%;
   max-width: var(--content-width);
   margin-inline: auto;

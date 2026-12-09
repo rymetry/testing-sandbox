@@ -183,3 +183,51 @@ test('keeps saved message and approval state without false error alert when foll
   await expect(approval.getByRole('status', 'Approval status')).toHaveText('Pending approval from Alice');
   await expect(screen.getByTestId('collab-error').getByRole('alert')).toHaveCount(0);
 });
+
+test('accepts 64-emoji display names and 500-emoji messages and wraps unbroken 500-character posts within a 390px mobile viewport', async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await browser.setViewport({ width: 390, height: 844 });
+  await app.open('/practice/collab');
+
+  const emojiName = '😀'.repeat(64);
+  const emojiMessage = '😀'.repeat(500);
+  const unbrokenName = 'W'.repeat(64);
+  const unbrokenMessage = 'W'.repeat(500);
+
+  const setup = screen.getByRole('region', 'Room setup');
+  await setup.getByRole('button', 'Generate room').click();
+  await setup.getByRole('textbox', 'Display name').fill(emojiName);
+  await setup.getByRole('button', 'Join room').click();
+
+  const approval = screen.getByRole('region', 'Approval handoff');
+  const chat = screen.getByRole('region', 'Room chat');
+  await chat.getByRole('textbox', 'Message').fill(emojiMessage);
+  await chat.getByRole('button', 'Send message').click();
+  await expect(chat.getByRole('list', 'Messages').getByRole('listitem')).toHaveText([
+    `${emojiName}: ${emojiMessage}`,
+  ]);
+
+  await setup.getByRole('textbox', 'Display name').fill(unbrokenName);
+  await approval.getByRole('button', 'Request approval').click();
+  await expect(approval.getByRole('status', 'Approval status')).toHaveText(
+    `Pending approval from ${unbrokenName}`,
+  );
+
+  await chat.getByRole('textbox', 'Message').fill(unbrokenMessage);
+  await chat.getByRole('button', 'Send message').click();
+  await expect(chat.getByRole('list', 'Messages').getByRole('listitem')).toHaveText([
+    `${emojiName}: ${emojiMessage}`,
+    `${unbrokenName}: ${unbrokenMessage}`,
+  ]);
+  await expect(screen.getByTestId('collab-error').getByRole('alert')).toHaveCount(0);
+
+  const widths = await browser.evaluate(() => ({
+    clientWidth: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+  }));
+  expect(widths.clientWidth).toBeLessThanOrEqual(390);
+  expect(widths.scrollWidth).toBe(widths.clientWidth);
+});

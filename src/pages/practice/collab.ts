@@ -1,4 +1,5 @@
 import {
+  exceedsCodePointLimit,
   PRACTICE_ROOM_ID_PATTERN,
   PRACTICE_ROOM_MAX_AUTHOR_LENGTH,
   PRACTICE_ROOM_MAX_MESSAGE_LENGTH,
@@ -30,7 +31,7 @@ export function validateDisplayName(rawDisplayName: string): ValidatedDisplayNam
   if (!displayName) {
     return { ok: false, error: 'Display name is required' };
   }
-  if (displayName.length > PRACTICE_ROOM_MAX_AUTHOR_LENGTH) {
+  if (exceedsCodePointLimit(displayName, PRACTICE_ROOM_MAX_AUTHOR_LENGTH)) {
     return { ok: false, error: DISPLAY_NAME_MAX_LENGTH_ERROR };
   }
   return { ok: true, displayName };
@@ -60,7 +61,7 @@ export function validateRoomMessage(rawDisplayName: string, rawMessage: string):
   if (!text) {
     return { ok: false, error: 'Message is required' };
   }
-  if (text.length > PRACTICE_ROOM_MAX_MESSAGE_LENGTH) {
+  if (exceedsCodePointLimit(text, PRACTICE_ROOM_MAX_MESSAGE_LENGTH)) {
     return { ok: false, error: MESSAGE_MAX_LENGTH_ERROR };
   }
   return { ok: true, author: validatedName.displayName, text };

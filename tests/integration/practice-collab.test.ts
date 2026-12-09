@@ -89,6 +89,47 @@ describe('practice shared room endpoints', () => {
       400,
       { error: DISPLAY_NAME_MAX_LENGTH_ERROR },
     );
+    await expectJson(
+      await sessionA('POST', `/api/practice/rooms/${roomId}/approval`, {
+        action: 'request',
+        actor: '😀'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH + 1),
+      }),
+      400,
+      { error: DISPLAY_NAME_MAX_LENGTH_ERROR },
+    );
+    await expectJson(await sessionA('GET', `/api/practice/rooms/${roomId}`), 200, {
+      roomId,
+      approval: { state: 'idle', requester: null, approver: null, canApprove: false },
+      messages: [],
+    });
+
+    const emojiActor = '😀'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH);
+    await expectJson(
+      await sessionA('POST', `/api/practice/rooms/${roomId}/approval`, {
+        action: 'request',
+        actor: emojiActor,
+      }),
+      200,
+      {
+        state: 'pending',
+        requester: emojiActor,
+        approver: null,
+        canApprove: false,
+      },
+    );
+    await expectJson(
+      await sessionB('POST', `/api/practice/rooms/${roomId}/approval`, {
+        action: 'approve',
+        actor: emojiActor,
+      }),
+      200,
+      {
+        state: 'approved',
+        requester: emojiActor,
+        approver: emojiActor,
+        canApprove: false,
+      },
+    );
 
     const requestRes = await sessionA('POST', `/api/practice/rooms/${roomId}/approval`, {
       action: 'request',
@@ -138,6 +179,14 @@ describe('practice shared room endpoints', () => {
       400,
       { error: DISPLAY_NAME_MAX_LENGTH_ERROR },
     );
+    await expectJson(
+      await sessionB('POST', `/api/practice/rooms/${roomId}/approval`, {
+        action: 'approve',
+        actor: '😀'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH + 1),
+      }),
+      400,
+      { error: DISPLAY_NAME_MAX_LENGTH_ERROR },
+    );
 
     await expectJson(
       await sessionB('POST', `/api/practice/rooms/${roomId}/approval`, { action: 'approve', actor: 'Alice' }),
@@ -183,6 +232,14 @@ describe('practice shared room endpoints', () => {
       { error: DISPLAY_NAME_MAX_LENGTH_ERROR },
     );
     await expectJson(
+      await sessionA('POST', `/api/practice/rooms/${roomId}/messages`, {
+        author: '😀'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH + 1),
+        text: 'hello',
+      }),
+      400,
+      { error: DISPLAY_NAME_MAX_LENGTH_ERROR },
+    );
+    await expectJson(
       await sessionA('POST', `/api/practice/rooms/${roomId}/messages`, { author: 'Alice', text: '   ' }),
       400,
       { error: 'Message is required' },
@@ -195,11 +252,37 @@ describe('practice shared room endpoints', () => {
       400,
       { error: MESSAGE_MAX_LENGTH_ERROR },
     );
+    await expectJson(
+      await sessionA('POST', `/api/practice/rooms/${roomId}/messages`, {
+        author: 'Alice',
+        text: '😀'.repeat(PRACTICE_ROOM_MAX_MESSAGE_LENGTH + 1),
+      }),
+      400,
+      { error: MESSAGE_MAX_LENGTH_ERROR },
+    );
 
     await expectJson(await sessionA('GET', `/api/practice/rooms/${roomId}`), 200, {
       roomId,
       approval: { state: 'idle', requester: null, approver: null, canApprove: false },
       messages: [],
+    });
+
+    const emojiRoomId = `emoji-${randomUUID().slice(0, 8)}`;
+    const maxEmojiAuthor = '😀'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH);
+    const maxEmojiText = '😀'.repeat(PRACTICE_ROOM_MAX_MESSAGE_LENGTH);
+    const emojiCreateRes = await sessionA('POST', `/api/practice/rooms/${emojiRoomId}/messages`, {
+      author: maxEmojiAuthor,
+      text: maxEmojiText,
+    });
+    expect(emojiCreateRes.status).toBe(201);
+    const emojiRoomRes = await sessionB('GET', `/api/practice/rooms/${emojiRoomId}`);
+    expect(emojiRoomRes.status).toBe(200);
+    const emojiRoom = (await emojiRoomRes.json()) as PracticeRoomState;
+    expect(emojiRoom.messages).toHaveLength(1);
+    expect(emojiRoom.messages[0]).toMatchObject({
+      id: 1,
+      author: maxEmojiAuthor,
+      text: maxEmojiText,
     });
 
     const maxAuthorA = `A${'a'.repeat(PRACTICE_ROOM_MAX_AUTHOR_LENGTH - 1)}`;
