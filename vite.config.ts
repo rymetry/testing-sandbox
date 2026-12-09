@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { cloudflare } from '@cloudflare/vite-plugin';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
+
+type CloudflarePluginOptions = NonNullable<Parameters<typeof cloudflare>[0]>;
 
 function registerTempCleanup(dir: string): () => void {
   let cleaned = false;
@@ -24,15 +25,13 @@ function createEmptyDevVarsDir(prefix: string): { dir: string; cleanup: () => vo
   return { dir, cleanup: registerTempCleanup(dir) };
 }
 
-function previewEmailApiUrlPlugin(): Plugin {
+function previewEmailApiUrlPlugin(cloudflareOptions: CloudflarePluginOptions): Plugin {
   let cleanupPreviewRoot: (() => void) | undefined;
   return {
     name: 'preview-email-api-url',
     config(userConfig, env) {
       if (!env.isPreview || !Object.hasOwn(process.env, 'EMAIL_API_URL')) return undefined;
-      const projectRoot = userConfig.root
-        ? resolve(userConfig.root)
-        : fileURLToPath(new URL('.', import.meta.url));
+      const projectRoot = userConfig.root ? resolve(userConfig.root) : process.cwd();
       const deployConfigPath = resolve(projectRoot, '.wrangler/deploy/config.json');
       if (!existsSync(deployConfigPath)) return undefined;
       const deployConfig = JSON.parse(readFileSync(deployConfigPath, 'utf8')) as {
@@ -50,8 +49,13 @@ function previewEmailApiUrlPlugin(): Plugin {
       > & {
         main?: string;
         assets?: Record<string, unknown> & { directory?: string };
+        vars?: Record<string, unknown>;
       };
       const emailApiUrl = process.env.EMAIL_API_URL?.trim() || undefined;
+      const nextVars: Record<string, unknown> = { ...builtWrangler.vars };
+      if (emailApiUrl) nextVars.EMAIL_API_URL = emailApiUrl;
+      else delete nextVars.EMAIL_API_URL;
+
       const previewRoot = mkdtempSync(join(tmpdir(), 'testing-sandbox-preview-'));
       const cleanup = registerTempCleanup(previewRoot);
       try {
@@ -69,7 +73,7 @@ function previewEmailApiUrlPlugin(): Plugin {
                   directory: resolve(builtWorkerDir, builtWrangler.assets.directory),
                 }
               : builtWrangler.assets,
-            vars: emailApiUrl ? { EMAIL_API_URL: emailApiUrl } : {},
+            vars: nextVars,
           }),
           'utf8',
         );
@@ -81,6 +85,7 @@ function previewEmailApiUrlPlugin(): Plugin {
           JSON.stringify({ ...deployConfig, configPath: '../../worker/wrangler.json' }),
           'utf8',
         );
+        cloudflareOptions.persistState = { path: resolve(projectRoot, '.wrangler/state') };
         cleanupPreviewRoot = cleanup;
         return { root: previewRoot, publicDir: false };
       } catch (error) {
@@ -111,10 +116,28 @@ export default defineConfig(({ command, isPreview }) => {
   const emailApiUrl = process.env.EMAIL_API_URL?.trim() || undefined;
   let cleanupDevDir: (() => void) | undefined;
 
+  const cloudflareOptions: CloudflarePluginOptions = {
+    viteEnvironment: { name: 'worker' },
+    // inspector は既定で 9229 番から空きを探して開くため、同時に起動した別のサーバーと取り合って落ちる。E2E（e2e.config.ts）では開かない。
+    inspectorPort: process.env.DISABLE_WORKER_INSPECTOR === '1' ? false : undefined,
+    config: hasExplicitDevEmailApiUrl
+      ? (workerConfig) => {
+          cleanupDevDir?.();
+          const isolated = createEmptyDevVarsDir('testing-sandbox-dev-');
+          cleanupDevDir = isolated.cleanup;
+          workerConfig.userConfigPath = join(isolated.dir, 'wrangler.jsonc');
+          const nextVars = { ...workerConfig.vars };
+          if (emailApiUrl) nextVars.EMAIL_API_URL = emailApiUrl;
+          else delete nextVars.EMAIL_API_URL;
+          workerConfig.vars = nextVars;
+        }
+      : undefined,
+  };
+
   return {
     plugins: [
       react(),
-      previewEmailApiUrlPlugin(),
+      previewEmailApiUrlPlugin(cloudflareOptions),
       {
         name: 'dev-email-api-url-cleanup',
         configureServer(server) {
@@ -132,21 +155,7 @@ export default defineConfig(({ command, isPreview }) => {
           };
         },
       },
-      cloudflare({
-        configPath: 'wrangler.jsonc',
-        viteEnvironment: { name: 'worker' },
-        // inspector は既定で 9229 番から空きを探して開くため、同時に起動した別のサーバーと取り合って落ちる。E2E（e2e.config.ts）では開かない。
-        inspectorPort: process.env.DISABLE_WORKER_INSPECTOR === '1' ? false : undefined,
-        config: hasExplicitDevEmailApiUrl
-          ? (workerConfig) => {
-              cleanupDevDir?.();
-              const isolated = createEmptyDevVarsDir('testing-sandbox-dev-');
-              cleanupDevDir = isolated.cleanup;
-              workerConfig.userConfigPath = join(isolated.dir, 'wrangler.jsonc');
-              workerConfig.vars = emailApiUrl ? { EMAIL_API_URL: emailApiUrl } : {};
-            }
-          : undefined,
-      }),
+      cloudflare(cloudflareOptions),
     ],
     server: { port: 3000, strictPort: true },
     preview: { port: 3000, strictPort: true },

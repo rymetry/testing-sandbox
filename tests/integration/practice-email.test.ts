@@ -262,6 +262,75 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
   );
 
   it(
+    'honors CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH during vite build without baking EMAIL_API_URL into built wrangler.json',
+    { timeout: 20_000 },
+    async () => {
+      const buildRoot = mkdtempSync(join(tmpdir(), 'testing-sandbox-build-fixture-'));
+      try {
+        symlinkSync(resolve(PROJECT_ROOT, 'node_modules'), join(buildRoot, 'node_modules'), 'junction');
+        mkdirSync(join(buildRoot, 'worker'), { recursive: true });
+        writeFileSync(join(buildRoot, 'index.html'), '<!doctype html><title>alt</title>', 'utf8');
+        writeFileSync(
+          join(buildRoot, 'worker/index.ts'),
+          'export default { fetch() { return new Response("ok"); } };\n',
+          'utf8',
+        );
+        writeFileSync(
+          join(buildRoot, 'wrangler.jsonc'),
+          JSON.stringify({
+            name: 'testing-sandbox',
+            main: './worker/index.ts',
+            compatibility_date: '2026-10-29',
+            assets: { not_found_handling: 'single-page-application', binding: 'ASSETS' },
+          }),
+          'utf8',
+        );
+        writeFileSync(
+          join(buildRoot, 'alternate-wrangler.json'),
+          JSON.stringify({
+            name: 'review-alternate',
+            main: './worker/index.ts',
+            compatibility_date: '2026-10-29',
+            assets: { not_found_handling: 'single-page-application', binding: 'ASSETS' },
+            vars: { STAGE: 'review' },
+          }),
+          'utf8',
+        );
+
+        const script = [
+          'import { createBuilder } from "vite";',
+          `const builder = await createBuilder({ configFile: ${JSON.stringify(VITE_CONFIG_PATH)}, root: ${JSON.stringify(buildRoot)}, logLevel: "silent" });`,
+          'await builder.buildApp();',
+        ].join('\n');
+        const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+          cwd: PROJECT_ROOT,
+          env: {
+            ...process.env,
+            CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: './alternate-wrangler.json',
+            EMAIL_API_URL: 'http://127.0.0.1:9999/do-not-bake',
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let stderr = '';
+        child.stderr.setEncoding('utf8');
+        child.stderr.on('data', (chunk: string) => {
+          stderr += chunk;
+        });
+        const [exitCode] = (await once(child, 'exit')) as [number | null];
+        expect(exitCode, stderr).toBe(0);
+
+        const builtWrangler = JSON.parse(
+          readFileSync(join(buildRoot, 'dist/worker/wrangler.json'), 'utf8'),
+        ) as { name: string; vars: Record<string, unknown> };
+        expect(builtWrangler.name).toBe('review-alternate');
+        expect(builtWrangler.vars).toEqual({ STAGE: 'review' });
+      } finally {
+        rmSync(buildRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it(
     'prioritizes explicit startup EMAIL_API_URL over local .dev.vars in vite dev while preserving local .dev.vars when omitted',
     { timeout: 30_000 },
     async () => {
@@ -272,8 +341,9 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
       const prevTmp = process.env.TMP;
       const prevTemp = process.env.TEMP;
 
-      const devRoot = mkdtempSync(join(tmpdir(), 'testing-sandbox-dev-fixture-'));
-      const devTmpDir = mkdtempSync('/tmp/tsb-d-');
+      const systemTmpDir = tmpdir();
+      const devRoot = mkdtempSync(join(systemTmpDir, 'testing-sandbox-dev-fixture-'));
+      const devTmpDir = mkdtempSync(join(systemTmpDir, 'tsb-d-'));
       const mailStub = await startMailStub();
       const workerEntryPath = resolve(PROJECT_ROOT, 'worker/index.ts').replaceAll('\\', '/');
 
@@ -282,25 +352,8 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
           './worker/index.ts',
           workerEntryPath,
         );
-        symlinkSync(resolve(PROJECT_ROOT, 'node_modules'), join(devRoot, 'node_modules'), 'dir');
+        symlinkSync(resolve(PROJECT_ROOT, 'node_modules'), join(devRoot, 'node_modules'), 'junction');
         writeFileSync(join(devRoot, 'wrangler.jsonc'), canonicalWrangler, 'utf8');
-        writeFileSync(
-          join(devRoot, 'rogue-wrangler.json'),
-          JSON.stringify({
-            name: 'testing-sandbox',
-            main: workerEntryPath,
-            compatibility_date: '2026-10-29',
-            durable_objects: { bindings: [{ name: 'SESSIONS', class_name: 'SessionDO' }] },
-            migrations: [{ tag: 'v3', new_sqlite_classes: ['SessionDO'] }],
-            vars: { EMAIL_API_URL: 'http://127.0.0.1:1/rogue' },
-          }),
-          'utf8',
-        );
-        writeFileSync(
-          join(devRoot, '.env.local'),
-          'CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH=./rogue-wrangler.json\n',
-          'utf8',
-        );
 
         delete process.env.CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH;
         process.env.DISABLE_WORKER_INSPECTOR = '1';
@@ -448,11 +501,12 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
   );
 
   it(
-    'keeps concurrent vite preview runs independent without mutating shared dist/worker/.dev.vars',
-    { timeout: 25_000 },
+    'keeps concurrent vite preview runs independent and preserves Durable Object state in .wrangler/state across restarts',
+    { timeout: 30_000 },
     async () => {
-      const previewRoot = mkdtempSync(join(tmpdir(), 'testing-sandbox-preview-fixture-'));
-      const previewTmpDir = mkdtempSync('/tmp/tsb-p-');
+      const systemTmpDir = tmpdir();
+      const previewRoot = mkdtempSync(join(systemTmpDir, 'testing-sandbox-preview-fixture-'));
+      const previewTmpDir = mkdtempSync(join(systemTmpDir, 'tsb-p-'));
       const mailA = await startMailStub();
       const mailB = await startMailStub();
 
@@ -471,10 +525,28 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
         writeFileSync(
           join(previewWorkerDir, 'index.js'),
           [
+            'import { DurableObject } from "cloudflare:workers";',
+            'export class SessionDO extends DurableObject {',
+            '  constructor(ctx, env) {',
+            '    super(ctx, env);',
+            '    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL)");',
+            '  }',
+            '  async fetch(request) {',
+            '    if (request.method === "POST") {',
+            '      const { title } = await request.json();',
+            '      this.ctx.storage.sql.exec("INSERT INTO todos (title) VALUES (?)", title);',
+            '    }',
+            '    return Response.json(this.ctx.storage.sql.exec("SELECT id, title FROM todos ORDER BY id").toArray());',
+            '  }',
+            '}',
             'export default {',
             '  async fetch(request, env) {',
             '    const url = new URL(request.url);',
             '    if (url.pathname === "/api/env-keys") return Response.json(Object.keys(env).sort());',
+            '    if (url.pathname === "/api/todos") {',
+            '      const sid = request.headers.get("X-Session-Id") ?? "default";',
+            '      return env.SESSIONS.get(env.SESSIONS.idFromName(sid)).fetch(request);',
+            '    }',
             '    if (url.pathname === "/api/practice/email/send") {',
             '      try {',
             '        const res = await fetch(env.EMAIL_API_URL, { method: "POST", body: await request.text() });',
@@ -503,7 +575,9 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
               run_worker_first: ['/api/*'],
               directory: '../client',
             },
-            vars: {},
+            durable_objects: { bindings: [{ name: 'SESSIONS', class_name: 'SessionDO' }] },
+            migrations: [{ tag: 'v3', new_sqlite_classes: ['SessionDO'] }],
+            vars: { STAGE: 'preview' },
           }),
           'utf8',
         );
@@ -542,11 +616,28 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
           await expectJson(await fetch(new URL('/api/env-keys', previewA.url)), 200, [
             'ASSETS',
             'EMAIL_API_URL',
+            'SESSIONS',
+            'STAGE',
           ]);
           await expectJson(await fetch(new URL('/api/env-keys', previewB.url)), 200, [
             'ASSETS',
             'EMAIL_API_URL',
+            'SESSIONS',
+            'STAGE',
           ]);
+
+          await expectJson(
+            await fetch(new URL('/api/todos', previewA.url), {
+              method: 'POST',
+              headers: {
+                'X-Session-Id': 'persist-session',
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ title: 'Keep across preview restart' }),
+            }),
+            200,
+            [{ id: 1, title: 'Keep across preview restart' }],
+          );
 
           await expectJson(
             await fetch(new URL('/api/practice/email/send', previewA.url), {
@@ -590,6 +681,25 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
         expect(listPreviewTempDirs()).toEqual([]);
         expect(readFileSync(sharedDevVarsPath, 'utf8')).toBe(originalSharedDevVars);
 
+        const previewRestartedWithEmail = await startPreviewProcess(previewRoot, {
+          TMPDIR: previewTmpDir,
+          TMP: previewTmpDir,
+          TEMP: previewTmpDir,
+          EMAIL_API_URL: `http://127.0.0.1:${mailB.port}/preview-restarted`,
+        });
+        try {
+          await expectJson(
+            await fetch(new URL('/api/todos', previewRestartedWithEmail.url), {
+              headers: { 'X-Session-Id': 'persist-session' },
+            }),
+            200,
+            [{ id: 1, title: 'Keep across preview restart' }],
+          );
+        } finally {
+          await previewRestartedWithEmail.close();
+        }
+        expect(listPreviewTempDirs()).toEqual([]);
+
         const previewDefault = await startPreviewProcess(previewRoot, {
           TMPDIR: previewTmpDir,
           TMP: previewTmpDir,
@@ -599,6 +709,13 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
         });
         try {
           expect(listPreviewTempDirs()).toEqual([]);
+          await expectJson(
+            await fetch(new URL('/api/todos', previewDefault.url), {
+              headers: { 'X-Session-Id': 'persist-session' },
+            }),
+            200,
+            [{ id: 1, title: 'Keep across preview restart' }],
+          );
           await expectJson(
             await fetch(new URL('/api/practice/email/send', previewDefault.url), {
               method: 'POST',
