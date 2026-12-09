@@ -24,6 +24,7 @@ import { PopoverPage } from './pages/overlays/PopoverPage';
 import { ToastrPage } from './pages/overlays/ToastrPage';
 import { TooltipPage } from './pages/overlays/TooltipPage';
 import { WindowPage } from './pages/overlays/WindowPage';
+import { ClockPage } from './pages/practice/ClockPage';
 import { DynamicPage } from './pages/practice/DynamicPage';
 import { FramesPage } from './pages/practice/FramesPage';
 import { NetworkPage } from './pages/practice/NetworkPage';
@@ -64,6 +65,7 @@ const SHELL_PAGES: Array<[string, JSX.Element]> = [
   ['/practice/frames', <FramesPage />],
   ['/practice/dynamic', <DynamicPage />],
   ['/practice/network', <NetworkPage />],
+  ['/practice/clock', <ClockPage />],
   ['/unnamed', <UnnamedPage />],
 ];
 
