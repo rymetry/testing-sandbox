@@ -401,13 +401,13 @@
 - **要素**: 3 つの名前付き `region`
   - "Business hours"（`button` "Check time"、`status` "Current time"、`status` "Service window"）
   - "Token countdown"（`button` "Start 60s countdown"、`status` "Countdown status"）
-  - "Heartbeat ticker"（`button` "Reset ticks"、`status` "Heartbeat count"）
+  - "Heartbeat ticker"（`button` "Reset ticks"、`status` "Heartbeat count"（`aria-live="off"`））
 - **data-testid**: `business-hours-region`, `current-time`, `service-window`, `check-time`, `countdown-region`, `start-countdown`, `countdown-status`, `ticker-region`, `heartbeat-count`, `reset-ticks`
 - **振る舞い**:
   - クライアント完結（リロードで初期化）。各 `status` は固有の `aria-label` で区別できる。
   - Business hours は初期描画時および "Check time" 押下時の `Date.now()` を UTC の `"YYYY-MM-DD HH:mm:ss UTC"` 形式で "Current time" に表示し、UTC 09:00〜17:59（09:00:00 以上 18:00:00 未満）なら `"Open (09:00-18:00 UTC)"`、それ以外は `"Closed (outside 09:00-18:00 UTC)"` を "Service window" に表示する。
-  - Token countdown は初期 `"Idle"` で、"Start 60s countdown" を押すと直後に `"Expires in 60s"` となり、1 秒ごとに残り秒数を更新して 0 秒到達で `"Token expired"` になる。
-  - Heartbeat ticker は初期 `"Ticks: 0"` から 500ms ごとに `"Ticks: N"` を加算し、"Reset ticks" で `"Ticks: 0"` に戻して次の 500ms から再開する。
+  - Token countdown は初期 `"Idle"` で、"Start 60s countdown" を押すと直後に `"Expires in 60s"` となり、`performance.now()` ベースで 1 秒ごとに残り秒数を更新して 0 秒到達で `"Token expired"` になる（`Date.now()` を固定しても経過時間で進行する）。
+  - Heartbeat ticker は初期 `"Ticks: 0"` から 500ms ごとに `"Ticks: N"` を加算し、"Reset ticks" で `"Ticks: 0"` に戻して次の 500ms から再開する（500ms 周期の自動読み上げ通知を抑止するため `aria-live="off"` を持つ）。
 
 ### `/unnamed`
 

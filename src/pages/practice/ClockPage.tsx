@@ -51,10 +51,10 @@ export function ClockPage(): JSX.Element {
 
   function handleStartCountdown(): void {
     clearCountdownTimer();
-    const deadlineMs = Date.now() + COUNTDOWN_DURATION_SECONDS * COUNTDOWN_STEP_MS;
+    const deadlineMs = performance.now() + COUNTDOWN_DURATION_SECONDS * COUNTDOWN_STEP_MS;
     setRemainingSeconds(COUNTDOWN_DURATION_SECONDS);
     countdownTimerRef.current = setInterval(() => {
-      const next = remainingCountdownSeconds(deadlineMs, Date.now());
+      const next = remainingCountdownSeconds(deadlineMs, performance.now());
       setRemainingSeconds(next);
       if (next <= 0) {
         clearCountdownTimer();
@@ -118,7 +118,7 @@ export function ClockPage(): JSX.Element {
             Reset ticks
           </button>
         </div>
-        <p role="status" aria-label="Heartbeat count" className="result" data-testid="heartbeat-count">
+        <p role="status" aria-live="off" aria-label="Heartbeat count" className="result" data-testid="heartbeat-count">
           {`Ticks: ${ticks}`}
         </p>
       </section>

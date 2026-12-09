@@ -1,7 +1,11 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('checks UTC business hours across boundaries with install and setFixedTime', async ({ app, browser, screen }) => {
+test('checks UTC business hours across boundaries with setFixedTime while countdown still advances via monotonic time', async ({
+  app,
+  browser,
+  screen,
+}) => {
   await browser.clock.install({ time: '2026-12-09T08:59:59Z' });
   await browser.clock.pauseAt('2026-12-09T08:59:59Z');
   await app.open('/');
@@ -14,7 +18,13 @@ test('checks UTC business hours across boundaries with install and setFixedTime'
   const currentTime = businessRegion.getByRole('status', 'Current time');
   const serviceWindow = businessRegion.getByRole('status', 'Service window');
   const checkTimeButton = businessRegion.getByRole('button', 'Check time');
+  const countdownRegion = screen.getByRole('region', 'Token countdown');
+  const startCountdownButton = countdownRegion.getByRole('button', 'Start 60s countdown');
+  const countdownStatus = countdownRegion.getByRole('status', 'Countdown status');
+  const tickerRegion = screen.getByRole('region', 'Heartbeat ticker');
+  const heartbeatCount = tickerRegion.getByRole('status', 'Heartbeat count');
 
+  await expect(heartbeatCount).toHaveAttribute('aria-live', 'off');
   await expect(currentTime).toHaveText('2026-12-09 08:59:59 UTC');
   await expect(serviceWindow).toHaveText('Closed (outside 09:00-18:00 UTC)');
 
@@ -32,6 +42,24 @@ test('checks UTC business hours across boundaries with install and setFixedTime'
   await checkTimeButton.click();
   await expect(currentTime).toHaveText('2026-12-09 18:00:00 UTC');
   await expect(serviceWindow).toHaveText('Closed (outside 09:00-18:00 UTC)');
+
+  await startCountdownButton.click();
+  await expect(countdownStatus).toHaveText('Expires in 60s');
+
+  await browser.clock.fastForward('00:25');
+  await expect(countdownStatus).toHaveText('Expires in 35s');
+  await expect(heartbeatCount).toHaveText('Ticks: 1');
+  await checkTimeButton.click();
+  await expect(currentTime).toHaveText('2026-12-09 18:00:00 UTC');
+  await expect(serviceWindow).toHaveText('Closed (outside 09:00-18:00 UTC)');
+
+  await browser.clock.runFor(1000);
+  await expect(countdownStatus).toHaveText('Expires in 34s');
+  await expect(heartbeatCount).toHaveText('Ticks: 3');
+
+  await browser.clock.fastForward('00:34');
+  await expect(countdownStatus).toHaveText('Token expired');
+  await expect(heartbeatCount).toHaveText('Ticks: 4');
 });
 
 test('advances, resets, and restarts countdown and heartbeat timers with pauseAt, runFor, fastForward, and resume', async ({
