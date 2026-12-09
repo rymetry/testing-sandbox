@@ -1,14 +1,108 @@
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { text } from 'node:stream/consumers';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { unstable_getVarsForDev } from 'wrangler';
-import { preparePreviewEmailDevVars } from '../../vite.config';
 import { client, expectJson } from './client';
-import { createIsolatedWranglerConfig, startIsolatedWorkerServer } from './global-setup';
+import { startIsolatedWorkerServer } from './global-setup';
+
+const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const VITE_CONFIG_PATH = resolve(PROJECT_ROOT, 'vite.config.ts');
+
+async function startPreviewProcess(
+  root: string,
+  envOverrides: Record<string, string | undefined>,
+): Promise<{ url: string; close: () => Promise<void> }> {
+  const childEnv: NodeJS.ProcessEnv = { ...process.env, DISABLE_WORKER_INSPECTOR: '1' };
+  for (const [key, value] of Object.entries(envOverrides)) {
+    if (value === undefined) delete childEnv[key];
+    else childEnv[key] = value;
+  }
+  const script = [
+    'import { preview } from "vite";',
+    `const server = await preview({ configFile: ${JSON.stringify(VITE_CONFIG_PATH)}, root: ${JSON.stringify(root)}, preview: { host: "127.0.0.1", port: 0, strictPort: false } });`,
+    'process.stdout.write(`PREVIEW_URL=${server.resolvedUrls?.local[0] ?? ""}\\n`);',
+    'process.stdin.resume();',
+    'process.stdin.once("end", async () => { await server.close(); process.exit(0); });',
+  ].join('\n');
+
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: PROJECT_ROOT,
+    env: childEnv,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk: string) => {
+    stderr += chunk;
+  });
+
+  const rl = createInterface({ input: child.stdout });
+  const url = await new Promise<string>((resolveUrl, rejectUrl) => {
+    const onExit = (code: number | null) => {
+      rejectUrl(new Error(`Preview process exited early (${code}): ${stderr}`));
+    };
+    child.once('exit', onExit);
+    rl.on('line', (line) => {
+      if (line.startsWith('PREVIEW_URL=')) {
+        child.off('exit', onExit);
+        rl.close();
+        resolveUrl(line.slice('PREVIEW_URL='.length));
+      }
+    });
+  });
+
+  return {
+    url,
+    close: async () => {
+      if (child.exitCode !== null) return;
+      child.stdin.end();
+      await once(child, 'exit');
+    },
+  };
+}
+
+async function startMailStub(): Promise<{
+  port: number;
+  received: string[];
+  close: () => Promise<void>;
+}> {
+  const received: string[] = [];
+  const server = createHttpServer((req, res) => {
+    void (async () => {
+      received.push(await text(req));
+      res.writeHead(202, { 'Content-Type': 'application/json' }).end('{"accepted":true}');
+    })();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') {
+    server.close();
+    throw new Error('Mail stub failed to bind');
+  }
+  return {
+    port: address.port,
+    received,
+    close: async () => {
+      if (server.listening) {
+        server.close();
+        await once(server, 'close');
+      }
+    },
+  };
+}
+
+function restoreEnvVar(key: string, previous: string | undefined): void {
+  if (previous === undefined) delete process.env[key];
+  else process.env[key] = previous;
+}
 
 interface ReceivedMail {
   to: string;
@@ -54,71 +148,318 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
     expect(getVerify.headers.get('Allow')).toBe('POST');
   });
 
-  it('isolates integration and preview Worker bindings from local .dev.vars overrides and process.env', () => {
-    const isolated = createIsolatedWranglerConfig();
-    const previousInclude = process.env.CLOUDFLARE_INCLUDE_PROCESS_ENV;
-    const previousEmailUrl = process.env.EMAIL_API_URL;
-    try {
-      process.env.CLOUDFLARE_INCLUDE_PROCESS_ENV = 'true';
-      process.env.EMAIL_API_URL = 'http://127.0.0.1:1/poison';
+  it(
+    'isolates unconfigured integration Workers from .env.local Wrangler overrides, .dev.vars, and process.env',
+    { timeout: 20_000 },
+    async () => {
+      const originalCwd = process.cwd();
+      const prevWranglerPath = process.env.CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH;
+      const prevIncludeEnv = process.env.CLOUDFLARE_INCLUDE_PROCESS_ENV;
+      const prevEmailUrl = process.env.EMAIL_API_URL;
 
-      expect(unstable_getVarsForDev(isolated.userConfigPath, undefined, {}, undefined, true)).toEqual({});
-      expect(
-        unstable_getVarsForDev(
-          isolated.userConfigPath,
-          undefined,
-          { EMAIL_API_URL: 'http://127.0.0.1:4321/send' },
-          undefined,
-          true,
-        ),
-      ).toEqual({
-        EMAIL_API_URL: { type: 'plain_text', value: 'http://127.0.0.1:4321/send' },
+      const fakeCwd = mkdtempSync(join(tmpdir(), 'testing-sandbox-cwd-'));
+      const workerEntryPath = resolve(PROJECT_ROOT, 'worker/index.ts').replaceAll('\\', '/');
+      const rogueWranglerJson = JSON.stringify({
+        name: 'testing-sandbox',
+        main: workerEntryPath,
+        compatibility_date: '2026-10-29',
+        durable_objects: { bindings: [{ name: 'SESSIONS', class_name: 'SessionDO' }] },
+        migrations: [{ tag: 'v3', new_sqlite_classes: ['SessionDO'] }],
+        vars: { EMAIL_API_URL: 'http://127.0.0.1:1/rogue' },
       });
-    } finally {
-      if (previousInclude === undefined) delete process.env.CLOUDFLARE_INCLUDE_PROCESS_ENV;
-      else process.env.CLOUDFLARE_INCLUDE_PROCESS_ENV = previousInclude;
-      if (previousEmailUrl === undefined) delete process.env.EMAIL_API_URL;
-      else process.env.EMAIL_API_URL = previousEmailUrl;
-      isolated.cleanup();
-    }
 
-    const previewDir = mkdtempSync(join(tmpdir(), 'testing-sandbox-preview-'));
-    try {
-      const devVarsFile = join(previewDir, '.dev.vars');
-      const originalContent = "EMAIL_API_URL='http://127.0.0.1:1/stale'\nLOCAL_ONLY='keep'\n";
-      writeFileSync(devVarsFile, originalContent, 'utf8');
+      try {
+        writeFileSync(join(fakeCwd, 'rogue-wrangler.json'), rogueWranglerJson, 'utf8');
+        writeFileSync(
+          join(fakeCwd, '.env.local'),
+          'CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH=./rogue-wrangler.json\nCLOUDFLARE_INCLUDE_PROCESS_ENV=true\n',
+          'utf8',
+        );
+        writeFileSync(
+          join(fakeCwd, '.dev.vars'),
+          "EMAIL_API_URL='http://127.0.0.1:1/from-dev-vars'\n",
+          'utf8',
+        );
 
-      expect(preparePreviewEmailDevVars(previewDir, { UNRELATED_ENV: 'ignored' })).toBeUndefined();
-      expect(readFileSync(devVarsFile, 'utf8')).toBe(originalContent);
+        delete process.env.CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH;
+        delete process.env.CLOUDFLARE_INCLUDE_PROCESS_ENV;
+        process.env.EMAIL_API_URL = 'http://127.0.0.1:1/from-process-env';
+        process.chdir(fakeCwd);
 
-      const restoreOverride = preparePreviewEmailDevVars(previewDir, {
-        EMAIL_API_URL: 'http://127.0.0.1:9999/send',
-        UNRELATED_ENV: 'must-not-leak',
-      });
-      expect(restoreOverride).toBeTypeOf('function');
-      expect(
-        unstable_getVarsForDev(join(previewDir, 'wrangler.json'), undefined, {}, undefined, true),
-      ).toEqual({
-        EMAIL_API_URL: { type: 'secret_text', value: 'http://127.0.0.1:9999/send' },
-      });
-      restoreOverride!();
-      expect(readFileSync(devVarsFile, 'utf8')).toBe(originalContent);
+        const isolatedFromDotEnvLocal = await startIsolatedWorkerServer({
+          cacheDir: join(fakeCwd, 'vite-cache-1'),
+        });
+        try {
+          expect(process.env.CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH).toBeUndefined();
+          await expectJson(
+            await fetch(new URL('/api/practice/email/config', isolatedFromDotEnvLocal.baseUrl)),
+            200,
+            { configured: false },
+          );
+        } finally {
+          await isolatedFromDotEnvLocal.close();
+        }
 
-      rmSync(devVarsFile);
-      const restoreFresh = preparePreviewEmailDevVars(previewDir, {
-        EMAIL_API_URL: "http://127.0.0.1:9999/send?tag=a'b",
-      });
-      expect(
-        unstable_getVarsForDev(join(previewDir, 'wrangler.json'), undefined, {}, undefined, true),
-      ).toEqual({
-        EMAIL_API_URL: { type: 'secret_text', value: "http://127.0.0.1:9999/send?tag=a'b" },
-      });
-      restoreFresh!();
-      expect(existsSync(devVarsFile)).toBe(false);
-    } finally {
-      rmSync(previewDir, { recursive: true, force: true });
-    }
-  });
+        process.env.CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH = join(fakeCwd, 'rogue-wrangler.json');
+        process.env.CLOUDFLARE_INCLUDE_PROCESS_ENV = 'true';
+        const isolatedFromProcessEnv = await startIsolatedWorkerServer({
+          cacheDir: join(fakeCwd, 'vite-cache-2'),
+        });
+        try {
+          await expectJson(
+            await fetch(new URL('/api/practice/email/config', isolatedFromProcessEnv.baseUrl)),
+            200,
+            { configured: false },
+          );
+        } finally {
+          await isolatedFromProcessEnv.close();
+        }
+      } finally {
+        process.chdir(originalCwd);
+        restoreEnvVar('CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH', prevWranglerPath);
+        restoreEnvVar('CLOUDFLARE_INCLUDE_PROCESS_ENV', prevIncludeEnv);
+        restoreEnvVar('EMAIL_API_URL', prevEmailUrl);
+        rmSync(fakeCwd, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it(
+    'prioritizes explicit startup EMAIL_API_URL over empty or stale local .dev.vars in vite dev',
+    { timeout: 20_000 },
+    async () => {
+      const prevWranglerPath = process.env.CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH;
+      const prevEmailUrl = process.env.EMAIL_API_URL;
+      const prevDisableInspector = process.env.DISABLE_WORKER_INSPECTOR;
+
+      const devRoot = mkdtempSync(join(tmpdir(), 'testing-sandbox-dev-fixture-'));
+      const mailStub = await startMailStub();
+      const workerEntryPath = resolve(PROJECT_ROOT, 'worker/index.ts').replaceAll('\\', '/');
+
+      try {
+        const canonicalWrangler = readFileSync(resolve(PROJECT_ROOT, 'wrangler.jsonc'), 'utf8').replace(
+          './worker/index.ts',
+          workerEntryPath,
+        );
+        symlinkSync(resolve(PROJECT_ROOT, 'node_modules'), join(devRoot, 'node_modules'), 'dir');
+        writeFileSync(join(devRoot, 'wrangler.jsonc'), canonicalWrangler, 'utf8');
+        writeFileSync(
+          join(devRoot, 'rogue-wrangler.json'),
+          JSON.stringify({
+            name: 'testing-sandbox',
+            main: workerEntryPath,
+            compatibility_date: '2026-10-29',
+            durable_objects: { bindings: [{ name: 'SESSIONS', class_name: 'SessionDO' }] },
+            migrations: [{ tag: 'v3', new_sqlite_classes: ['SessionDO'] }],
+            vars: { EMAIL_API_URL: 'http://127.0.0.1:1/rogue' },
+          }),
+          'utf8',
+        );
+        writeFileSync(
+          join(devRoot, '.env.local'),
+          'CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH=./rogue-wrangler.json\n',
+          'utf8',
+        );
+
+        delete process.env.CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH;
+        process.env.DISABLE_WORKER_INSPECTOR = '1';
+        process.env.EMAIL_API_URL = `http://127.0.0.1:${mailStub.port}/dev-explicit`;
+
+        for (const [index, localDevVars] of [
+          'EMAIL_API_URL=""\n',
+          "EMAIL_API_URL='http://127.0.0.1:1/stale'\n",
+        ].entries()) {
+          writeFileSync(join(devRoot, '.dev.vars'), localDevVars, 'utf8');
+          const countBefore = mailStub.received.length;
+          const devServer = await createServer({
+            configFile: VITE_CONFIG_PATH,
+            root: devRoot,
+            publicDir: false,
+            cacheDir: join(devRoot, `.vite-dev-${index}`),
+            server: {
+              host: '127.0.0.1',
+              port: 0,
+              strictPort: false,
+              watch: null,
+              fs: { allow: [PROJECT_ROOT, devRoot] },
+            },
+          });
+          try {
+            await devServer.listen();
+            const devUrl = devServer.resolvedUrls?.local[0];
+            expect(devUrl).toBeTruthy();
+            await expectJson(await fetch(new URL('/api/practice/email/config', devUrl)), 200, {
+              configured: true,
+            });
+            await expectJson(
+              await fetch(new URL('/api/practice/email/send', devUrl), {
+                method: 'POST',
+                headers: {
+                  'X-Session-Id': crypto.randomUUID(),
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ email: `dev-${index}@example.test` }),
+              }),
+              200,
+              { sent: true, email: `dev-${index}@example.test` },
+            );
+            expect(mailStub.received).toHaveLength(countBefore + 1);
+            expect(JSON.parse(mailStub.received.at(-1)!)).toMatchObject({
+              to: `dev-${index}@example.test`,
+            });
+          } finally {
+            await devServer.close();
+          }
+        }
+      } finally {
+        restoreEnvVar('CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH', prevWranglerPath);
+        restoreEnvVar('EMAIL_API_URL', prevEmailUrl);
+        restoreEnvVar('DISABLE_WORKER_INSPECTOR', prevDisableInspector);
+        await mailStub.close();
+        rmSync(devRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it(
+    'keeps concurrent vite preview runs independent without mutating shared dist/worker/.dev.vars',
+    { timeout: 25_000 },
+    async () => {
+      const previewRoot = mkdtempSync(join(tmpdir(), 'testing-sandbox-preview-fixture-'));
+      const mailA = await startMailStub();
+      const mailB = await startMailStub();
+
+      try {
+        const previewClientDir = join(previewRoot, 'dist/client');
+        const previewWorkerDir = join(previewRoot, 'dist/worker');
+        const previewDeployDir = join(previewRoot, '.wrangler/deploy');
+        mkdirSync(previewClientDir, { recursive: true });
+        mkdirSync(previewWorkerDir, { recursive: true });
+        mkdirSync(previewDeployDir, { recursive: true });
+
+        writeFileSync(join(previewClientDir, 'index.html'), '<!doctype html><title>ok</title>', 'utf8');
+        writeFileSync(
+          join(previewWorkerDir, 'index.js'),
+          [
+            'export default {',
+            '  async fetch(request, env) {',
+            '    const url = new URL(request.url);',
+            '    if (url.pathname === "/api/env-keys") return Response.json(Object.keys(env).sort());',
+            '    if (url.pathname === "/api/practice/email/send") {',
+            '      try {',
+            '        const res = await fetch(env.EMAIL_API_URL, { method: "POST", body: await request.text() });',
+            '        return Response.json({ sent: res.ok }, { status: res.ok ? 200 : 502 });',
+            '      } catch {',
+            '        return Response.json({ sent: false }, { status: 502 });',
+            '      }',
+            '    }',
+            '    return new Response("not found", { status: 404 });',
+            '  },',
+            '};',
+          ].join('\n'),
+          'utf8',
+        );
+        writeFileSync(
+          join(previewWorkerDir, 'wrangler.json'),
+          JSON.stringify({
+            name: 'testing-sandbox',
+            compatibility_date: '2026-10-29',
+            main: 'index.js',
+            no_bundle: true,
+            rules: [{ type: 'ESModule', globs: ['**/*.js', '**/*.mjs'] }],
+            assets: {
+              not_found_handling: 'single-page-application',
+              binding: 'ASSETS',
+              run_worker_first: ['/api/*'],
+              directory: '../client',
+            },
+            vars: {},
+          }),
+          'utf8',
+        );
+        const sharedDevVarsPath = join(previewWorkerDir, '.dev.vars');
+        const originalSharedDevVars = "EMAIL_API_URL='http://127.0.0.1:1/original'\nLOCAL_ONLY='keep'\n";
+        writeFileSync(sharedDevVarsPath, originalSharedDevVars, 'utf8');
+        writeFileSync(
+          join(previewDeployDir, 'config.json'),
+          JSON.stringify({ configPath: '../../dist/worker/wrangler.json', auxiliaryWorkers: [] }),
+          'utf8',
+        );
+
+        const previewA = await startPreviewProcess(previewRoot, {
+          CLOUDFLARE_INCLUDE_PROCESS_ENV: 'true',
+          UNRELATED_SECRET_FOR_TEST: 'must-not-leak',
+          EMAIL_API_URL: `http://127.0.0.1:${mailA.port}/preview-a`,
+        });
+        const previewB = await startPreviewProcess(previewRoot, {
+          CLOUDFLARE_INCLUDE_PROCESS_ENV: 'true',
+          UNRELATED_SECRET_FOR_TEST: 'must-not-leak',
+          EMAIL_API_URL: `http://127.0.0.1:${mailB.port}/preview-b`,
+        });
+
+        try {
+          expect(readFileSync(sharedDevVarsPath, 'utf8')).toBe(originalSharedDevVars);
+          expect(previewA.url).toBeTruthy();
+          expect(previewB.url).toBeTruthy();
+
+          await expectJson(await fetch(new URL('/api/env-keys', previewA.url)), 200, [
+            'ASSETS',
+            'EMAIL_API_URL',
+          ]);
+
+          await expectJson(
+            await fetch(new URL('/api/practice/email/send', previewA.url), {
+              method: 'POST',
+              body: 'for-a',
+            }),
+            200,
+            { sent: true },
+          );
+          expect(mailA.received).toEqual(['for-a']);
+          expect(mailB.received).toEqual([]);
+
+          await expectJson(
+            await fetch(new URL('/api/practice/email/send', previewB.url), {
+              method: 'POST',
+              body: 'for-b',
+            }),
+            200,
+            { sent: true },
+          );
+          expect(mailA.received).toEqual(['for-a']);
+          expect(mailB.received).toEqual(['for-b']);
+        } finally {
+          await previewA.close();
+          await previewB.close();
+        }
+
+        expect(readFileSync(sharedDevVarsPath, 'utf8')).toBe(originalSharedDevVars);
+
+        const previewDefault = await startPreviewProcess(previewRoot, {
+          EMAIL_API_URL: undefined,
+          CLOUDFLARE_INCLUDE_PROCESS_ENV: undefined,
+        });
+        try {
+          await expectJson(
+            await fetch(new URL('/api/practice/email/send', previewDefault.url), {
+              method: 'POST',
+              body: 'for-original',
+            }),
+            502,
+            { sent: false },
+          );
+          expect(mailA.received).toEqual(['for-a']);
+          expect(mailB.received).toEqual(['for-b']);
+        } finally {
+          await previewDefault.close();
+        }
+      } finally {
+        await mailA.close();
+        await mailB.close();
+        rmSync(previewRoot, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe('practice email endpoints (configured EMAIL_API_URL Worker)', () => {

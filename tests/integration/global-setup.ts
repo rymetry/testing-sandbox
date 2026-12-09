@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { cloudflare } from '@cloudflare/vite-plugin';
 import { createServer } from 'vite';
 import type { TestProject } from 'vitest/node';
@@ -11,11 +12,18 @@ declare module 'vitest' {
   }
 }
 
-/** 空の .dev.vars を持つ一時ディレクトリを userConfigPath に指定し、プロジェクト直下の .dev.vars や .env を読ませない。 */
-export function createIsolatedWranglerConfig(): { userConfigPath: string; cleanup: () => void } {
+const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const WRANGLER_CONFIG_PATH = resolve(PROJECT_ROOT, 'wrangler.jsonc');
+
+function createIsolatedWranglerConfig(): {
+  dir: string;
+  userConfigPath: string;
+  cleanup: () => void;
+} {
   const dir = mkdtempSync(join(tmpdir(), 'testing-sandbox-wrangler-'));
   writeFileSync(join(dir, '.dev.vars'), '', 'utf8');
   return {
+    dir,
     userConfigPath: join(dir, 'wrangler.jsonc'),
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   };
@@ -29,21 +37,28 @@ export async function startIsolatedWorkerServer(options: {
   try {
     const server = await createServer({
       configFile: false,
+      root: isolated.dir,
+      publicDir: false,
       // 依存の事前バンドルのキャッシュを開発サーバーと分け、起動中の `npm run dev` のキャッシュを書き換えない。
-      cacheDir: options.cacheDir,
+      cacheDir: resolve(PROJECT_ROOT, options.cacheDir),
       // inspector は既定で 9229 番から空きを探して開くため、同時に起動した別のサーバーと取り合って落ちる。テストでは使わない。
       plugins: [
         cloudflare({
+          configPath: WRANGLER_CONFIG_PATH,
           viteEnvironment: { name: 'worker' },
           persistState: false,
           inspectorPort: false,
-          config: {
-            userConfigPath: isolated.userConfigPath,
-            ...(options.vars ? { vars: options.vars } : {}),
+          config(workerConfig) {
+            workerConfig.userConfigPath = isolated.userConfigPath;
+            workerConfig.vars = options.vars ? { ...options.vars } : {};
           },
         }),
       ],
-      server: { port: 0 },
+      server: {
+        port: 0,
+        watch: null,
+        fs: { allow: [PROJECT_ROOT, isolated.dir] },
+      },
     });
     await server.listen();
     const baseUrl = server.resolvedUrls?.local[0];
