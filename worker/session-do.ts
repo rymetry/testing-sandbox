@@ -21,6 +21,7 @@ export type { Plan, Todo } from './types';
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const FLAKY_ATTEMPTS_KEY = 'practice_flaky_attempts';
 const EMAIL_VERIFICATION_KEY = 'practice_email_verification';
+const RESET_EPOCH_KEY = 'reset_epoch';
 
 type TodoRow = { id: number; title: string; done: number; created_at: number };
 type ContactRow = { id: number; first_name: string; last_name: string; username: string; email: string; age: number };
@@ -381,9 +382,16 @@ export class SessionDO extends DurableObject<Env> {
     this.sql.exec('DELETE FROM state WHERE key = ?', FLAKY_ATTEMPTS_KEY);
   }
 
-  async saveEmailVerification(email: string, code: string): Promise<void> {
+  async getResetEpoch(): Promise<number> {
     await this.touch();
+    return this.readResetEpoch();
+  }
+
+  async saveEmailVerification(email: string, code: string, expectedResetEpoch: number): Promise<boolean> {
+    await this.touch();
+    if (this.readResetEpoch() !== expectedResetEpoch) return false;
     this.setState(EMAIL_VERIFICATION_KEY, JSON.stringify({ email, code }));
+    return true;
   }
 
   async verifyEmailCode(email: string, code: string): Promise<boolean> {
@@ -401,9 +409,11 @@ export class SessionDO extends DurableObject<Env> {
   /** 新しいセッションの状態に戻す。todo なし、未サインイン、Free プラン、連絡先とカードはシード済み、アカウント・ファイル・Flaky API の試行回数なし。 */
   async reset(): Promise<void> {
     await this.touch();
+    const nextResetEpoch = this.readResetEpoch() + 1;
     for (const table of ['todos', 'state', 'contacts', 'board_cards', 'users', 'password_tokens', 'form_submissions', 'files']) {
       this.sql.exec(`DELETE FROM ${table}`);
     }
+    this.setState(RESET_EPOCH_KEY, String(nextResetEpoch));
     // 連絡先・カード・ファイルは id を 1 から振り直し、リセット後も新しいセッションと同じに見せる。todo の id は従来どおり続き番号にする。
     this.sql.exec("DELETE FROM sqlite_sequence WHERE name IN ('contacts', 'board_cards', 'files')");
   }
@@ -475,6 +485,11 @@ export class SessionDO extends DurableObject<Env> {
 
   private setState(key: string, value: string): void {
     this.sql.exec('INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value);
+  }
+
+  private readResetEpoch(): number {
+    const raw = this.getState(RESET_EPOCH_KEY);
+    return raw !== null && /^\d+$/.test(raw) ? Number(raw) : 0;
   }
 }
 

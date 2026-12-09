@@ -32,9 +32,10 @@ export async function deliverVerificationEmail(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      redirect: 'manual',
       signal,
     });
-    const ok = response.ok;
+    const ok = response.status >= 200 && response.status < 300;
     await response.body?.cancel();
     return ok ? 'sent' : 'failed';
   } catch {

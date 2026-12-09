@@ -114,7 +114,7 @@ curl -s -c b.txt http://localhost:3000/api/todos         # [] 別のセッショ
 | `POST /api/practice/flaky/reset` | | `200 { attempts: 0 }`。当該セッションの Flaky API 試行回数だけを初期化する |
 | `GET /api/practice/delay?ms=<n>` | | `n`（省略時 `1000`、`0`〜`5000` の整数）ミリ秒待機後に `200 { delayMs: n, message: "Responded after <n>ms" }`。範囲外・不正値・重複パラメータは `400 { error: "ms must be an integer between 0 and 5000" }` |
 | `GET /api/practice/email/config` | | `200 { configured: boolean }`（サーバー環境変数 `EMAIL_API_URL` の設定有無） |
-| `POST /api/practice/email/send` | `{ email }` | `@` 無しは `400 { error: "Email must contain @" }`、`EMAIL_API_URL` 未設定は `503 { error: "Email service is not configured" }`。6 桁数字コードをメモリ上で生成して先に `EMAIL_API_URL` へ `POST { to: email, subject: "Your verification code", code, text: "Code: <code>" }` を送り、非 2xx・通信失敗時は既存コードを上書きせず `502 { error: "Could not send verification code" }`、2xx 成功時のみセッションの有効コードと対象 `email` を更新しコードを含めず `200 { sent: true, email }` |
+| `POST /api/practice/email/send` | `{ email }` | `@` 無しは `400 { error: "Email must contain @" }`、`EMAIL_API_URL` 未設定は `503 { error: "Email service is not configured" }`。6 桁数字コードをメモリ上で生成して先に `EMAIL_API_URL` へ `redirect: "manual"` で `POST { to: email, subject: "Your verification code", code, text: "Code: <code>" }` を送り、`3xx` リダイレクトを含む非 2xx・通信失敗時は既存コードを上書きせず `502 { error: "Could not send verification code" }`、最初の応答が 2xx のときのみセッションの有効コードと対象 `email` を更新し（ただし送信開始後に `POST /api/reset` が完了していた場合は保存を破棄する）コードを含めず `200 { sent: true, email }` |
 | `POST /api/practice/email/verify` | `{ email, code }` | 保存済みの `email` と `code` の両方が一致したときのみ使い切りで無効化し `200 { verified: true, email }`。宛先不一致・コード不一致・未発行はいずれも保存済みコードを消費せず `400 { error: "Invalid verification code" }` |
 
 ## 主な型（DTO）

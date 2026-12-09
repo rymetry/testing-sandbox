@@ -105,12 +105,13 @@ export const handlePractice: ApiHandler = async ({ path, method, request, env, u
     if (!email.includes('@')) return badRequest('Email must contain @');
     if (!isEmailDeliveryConfigured(env)) return json({ error: 'Email service is not configured' }, 503);
 
+    const resetEpoch = await session.getResetEpoch();
     const code = generateVerificationCode();
     const outcome = await deliverVerificationEmail(env, email, code, request.signal);
     if (outcome !== 'sent') {
       return json({ error: 'Could not send verification code' }, 502);
     }
-    await session.saveEmailVerification(email, code);
+    await session.saveEmailVerification(email, code, resetEpoch);
     return json({ sent: true, email } satisfies PracticeEmailSendResponse);
   }
 
