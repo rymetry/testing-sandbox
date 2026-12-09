@@ -24,10 +24,6 @@ function createEmptyDevVarsDir(prefix: string): { dir: string; cleanup: () => vo
   return { dir, cleanup: registerTempCleanup(dir) };
 }
 
-/**
- * EMAIL_API_URL 明示指定時の vite preview では共有の dist/worker/.dev.vars を書き換えず、
- * 起動ごとに独立した一時 root と wrangler.json を作って同時起動の競合を防ぐ。
- */
 function previewEmailApiUrlPlugin(): Plugin {
   let cleanupPreviewRoot: (() => void) | undefined;
   return {

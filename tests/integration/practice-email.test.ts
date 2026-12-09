@@ -1,6 +1,14 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -214,6 +222,35 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
         } finally {
           await isolatedFromProcessEnv.close();
         }
+
+        const configuredStub = await startMailStub();
+        const isolatedConfigured = await startIsolatedWorkerServer({
+          cacheDir: join(fakeCwd, 'vite-cache-3'),
+          vars: { EMAIL_API_URL: `http://127.0.0.1:${configuredStub.port}/configured` },
+        });
+        try {
+          await expectJson(
+            await fetch(new URL('/api/practice/email/config', isolatedConfigured.baseUrl)),
+            200,
+            { configured: true },
+          );
+          await expectJson(
+            await fetch(new URL('/api/practice/email/send', isolatedConfigured.baseUrl), {
+              method: 'POST',
+              headers: {
+                'X-Session-Id': crypto.randomUUID(),
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ email: 'isolated-configured@example.test' }),
+            }),
+            200,
+            { sent: true, email: 'isolated-configured@example.test' },
+          );
+          expect(configuredStub.received).toHaveLength(1);
+        } finally {
+          await isolatedConfigured.close();
+          await configuredStub.close();
+        }
       } finally {
         process.chdir(originalCwd);
         restoreEnvVar('CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH', prevWranglerPath);
@@ -225,14 +262,18 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
   );
 
   it(
-    'prioritizes explicit startup EMAIL_API_URL over empty or stale local .dev.vars in vite dev',
-    { timeout: 20_000 },
+    'prioritizes explicit startup EMAIL_API_URL over local .dev.vars in vite dev while preserving local .dev.vars when omitted',
+    { timeout: 30_000 },
     async () => {
       const prevWranglerPath = process.env.CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH;
       const prevEmailUrl = process.env.EMAIL_API_URL;
       const prevDisableInspector = process.env.DISABLE_WORKER_INSPECTOR;
+      const prevTmpDir = process.env.TMPDIR;
+      const prevTmp = process.env.TMP;
+      const prevTemp = process.env.TEMP;
 
       const devRoot = mkdtempSync(join(tmpdir(), 'testing-sandbox-dev-fixture-'));
+      const devTmpDir = mkdtempSync('/tmp/tsb-d-');
       const mailStub = await startMailStub();
       const workerEntryPath = resolve(PROJECT_ROOT, 'worker/index.ts').replaceAll('\\', '/');
 
@@ -263,7 +304,13 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
 
         delete process.env.CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH;
         process.env.DISABLE_WORKER_INSPECTOR = '1';
+        process.env.TMPDIR = devTmpDir;
+        process.env.TMP = devTmpDir;
+        process.env.TEMP = devTmpDir;
         process.env.EMAIL_API_URL = `http://127.0.0.1:${mailStub.port}/dev-explicit`;
+
+        const listDevTempDirs = () =>
+          readdirSync(devTmpDir).filter((name) => name.startsWith('testing-sandbox-dev-'));
 
         for (const [index, localDevVars] of [
           'EMAIL_API_URL=""\n',
@@ -286,6 +333,7 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
           });
           try {
             await devServer.listen();
+            expect(listDevTempDirs()).toHaveLength(1);
             const devUrl = devServer.resolvedUrls?.local[0];
             expect(devUrl).toBeTruthy();
             await expectJson(await fetch(new URL('/api/practice/email/config', devUrl)), 200, {
@@ -310,12 +358,90 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
           } finally {
             await devServer.close();
           }
+          expect(listDevTempDirs()).toEqual([]);
+        }
+
+        writeFileSync(
+          join(devRoot, '.dev.vars'),
+          `EMAIL_API_URL='http://127.0.0.1:${mailStub.port}/from-local-dev-vars'\n`,
+          'utf8',
+        );
+        process.env.EMAIL_API_URL = '';
+        const explicitlyEmptyDevServer = await createServer({
+          configFile: VITE_CONFIG_PATH,
+          root: devRoot,
+          publicDir: false,
+          cacheDir: join(devRoot, '.vite-dev-empty'),
+          server: {
+            host: '127.0.0.1',
+            port: 0,
+            strictPort: false,
+            watch: null,
+            fs: { allow: [PROJECT_ROOT, devRoot] },
+          },
+        });
+        try {
+          await explicitlyEmptyDevServer.listen();
+          expect(listDevTempDirs()).toHaveLength(1);
+          const emptyUrl = explicitlyEmptyDevServer.resolvedUrls?.local[0];
+          await expectJson(await fetch(new URL('/api/practice/email/config', emptyUrl)), 200, {
+            configured: false,
+          });
+        } finally {
+          await explicitlyEmptyDevServer.close();
+        }
+        expect(listDevTempDirs()).toEqual([]);
+
+        delete process.env.EMAIL_API_URL;
+        const countBeforeLocal = mailStub.received.length;
+        const defaultDevServer = await createServer({
+          configFile: VITE_CONFIG_PATH,
+          root: devRoot,
+          publicDir: false,
+          cacheDir: join(devRoot, '.vite-dev-default'),
+          server: {
+            host: '127.0.0.1',
+            port: 0,
+            strictPort: false,
+            watch: null,
+            fs: { allow: [PROJECT_ROOT, devRoot] },
+          },
+        });
+        try {
+          await defaultDevServer.listen();
+          expect(listDevTempDirs()).toEqual([]);
+          const defaultUrl = defaultDevServer.resolvedUrls?.local[0];
+          await expectJson(await fetch(new URL('/api/practice/email/config', defaultUrl)), 200, {
+            configured: true,
+          });
+          await expectJson(
+            await fetch(new URL('/api/practice/email/send', defaultUrl), {
+              method: 'POST',
+              headers: {
+                'X-Session-Id': crypto.randomUUID(),
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ email: 'dev-local@example.test' }),
+            }),
+            200,
+            { sent: true, email: 'dev-local@example.test' },
+          );
+          expect(mailStub.received).toHaveLength(countBeforeLocal + 1);
+          expect(JSON.parse(mailStub.received.at(-1)!)).toMatchObject({
+            to: 'dev-local@example.test',
+          });
+        } finally {
+          await defaultDevServer.close();
         }
       } finally {
         restoreEnvVar('CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH', prevWranglerPath);
         restoreEnvVar('EMAIL_API_URL', prevEmailUrl);
         restoreEnvVar('DISABLE_WORKER_INSPECTOR', prevDisableInspector);
+        restoreEnvVar('TMPDIR', prevTmpDir);
+        restoreEnvVar('TMP', prevTmp);
+        restoreEnvVar('TEMP', prevTemp);
         await mailStub.close();
+        rmSync(devTmpDir, { recursive: true, force: true });
         rmSync(devRoot, { recursive: true, force: true });
       }
     },
@@ -326,8 +452,12 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
     { timeout: 25_000 },
     async () => {
       const previewRoot = mkdtempSync(join(tmpdir(), 'testing-sandbox-preview-fixture-'));
+      const previewTmpDir = mkdtempSync('/tmp/tsb-p-');
       const mailA = await startMailStub();
       const mailB = await startMailStub();
+
+      const listPreviewTempDirs = () =>
+        readdirSync(previewTmpDir).filter((name) => name.startsWith('testing-sandbox-preview-'));
 
       try {
         const previewClientDir = join(previewRoot, 'dist/client');
@@ -387,22 +517,33 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
         );
 
         const previewA = await startPreviewProcess(previewRoot, {
+          TMPDIR: previewTmpDir,
+          TMP: previewTmpDir,
+          TEMP: previewTmpDir,
           CLOUDFLARE_INCLUDE_PROCESS_ENV: 'true',
           UNRELATED_SECRET_FOR_TEST: 'must-not-leak',
           EMAIL_API_URL: `http://127.0.0.1:${mailA.port}/preview-a`,
         });
         const previewB = await startPreviewProcess(previewRoot, {
+          TMPDIR: previewTmpDir,
+          TMP: previewTmpDir,
+          TEMP: previewTmpDir,
           CLOUDFLARE_INCLUDE_PROCESS_ENV: 'true',
           UNRELATED_SECRET_FOR_TEST: 'must-not-leak',
           EMAIL_API_URL: `http://127.0.0.1:${mailB.port}/preview-b`,
         });
 
         try {
+          expect(listPreviewTempDirs()).toHaveLength(2);
           expect(readFileSync(sharedDevVarsPath, 'utf8')).toBe(originalSharedDevVars);
           expect(previewA.url).toBeTruthy();
           expect(previewB.url).toBeTruthy();
 
           await expectJson(await fetch(new URL('/api/env-keys', previewA.url)), 200, [
+            'ASSETS',
+            'EMAIL_API_URL',
+          ]);
+          await expectJson(await fetch(new URL('/api/env-keys', previewB.url)), 200, [
             'ASSETS',
             'EMAIL_API_URL',
           ]);
@@ -428,18 +569,36 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
           );
           expect(mailA.received).toEqual(['for-a']);
           expect(mailB.received).toEqual(['for-b']);
+
+          await previewA.close();
+          expect(listPreviewTempDirs()).toHaveLength(1);
+          await expectJson(
+            await fetch(new URL('/api/practice/email/send', previewB.url), {
+              method: 'POST',
+              body: 'for-b-after-a-closed',
+            }),
+            200,
+            { sent: true },
+          );
+          expect(mailA.received).toEqual(['for-a']);
+          expect(mailB.received).toEqual(['for-b', 'for-b-after-a-closed']);
         } finally {
           await previewA.close();
           await previewB.close();
         }
 
+        expect(listPreviewTempDirs()).toEqual([]);
         expect(readFileSync(sharedDevVarsPath, 'utf8')).toBe(originalSharedDevVars);
 
         const previewDefault = await startPreviewProcess(previewRoot, {
+          TMPDIR: previewTmpDir,
+          TMP: previewTmpDir,
+          TEMP: previewTmpDir,
           EMAIL_API_URL: undefined,
           CLOUDFLARE_INCLUDE_PROCESS_ENV: undefined,
         });
         try {
+          expect(listPreviewTempDirs()).toEqual([]);
           await expectJson(
             await fetch(new URL('/api/practice/email/send', previewDefault.url), {
               method: 'POST',
@@ -449,13 +608,14 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
             { sent: false },
           );
           expect(mailA.received).toEqual(['for-a']);
-          expect(mailB.received).toEqual(['for-b']);
+          expect(mailB.received).toEqual(['for-b', 'for-b-after-a-closed']);
         } finally {
           await previewDefault.close();
         }
       } finally {
         await mailA.close();
         await mailB.close();
+        rmSync(previewTmpDir, { recursive: true, force: true });
         rmSync(previewRoot, { recursive: true, force: true });
       }
     },
