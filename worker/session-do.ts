@@ -1,18 +1,23 @@
 import { DurableObject } from 'cloudflare:workers';
 import { SEED_CARDS, SEED_CONTACTS, SEED_USERS } from './seed';
-import type {
-  Card,
-  ColumnId,
-  Contact,
-  ContactInput,
-  FormId,
-  FormSubmission,
-  FormValues,
-  Plan,
-  RegisterInput,
-  Todo,
-  UploadedFile,
-  User,
+import {
+  PRACTICE_ROOM_MAX_MESSAGES,
+  type Card,
+  type ColumnId,
+  type Contact,
+  type ContactInput,
+  type FormId,
+  type FormSubmission,
+  type FormValues,
+  type Plan,
+  type PracticeRoomApproval,
+  type PracticeRoomApprovalState,
+  type PracticeRoomMessage,
+  type PracticeRoomState,
+  type RegisterInput,
+  type Todo,
+  type UploadedFile,
+  type User,
 } from './types';
 
 export type { Plan, Todo } from './types';
@@ -22,6 +27,7 @@ const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const FLAKY_ATTEMPTS_KEY = 'practice_flaky_attempts';
 const EMAIL_VERIFICATION_KEY = 'practice_email_verification';
 const RESET_EPOCH_KEY = 'reset_epoch';
+const ROOM_APPROVAL_KEY = 'practice_room_approval';
 
 type TodoRow = { id: number; title: string; done: number; created_at: number };
 type ContactRow = { id: number; first_name: string; last_name: string; username: string; email: string; age: number };
@@ -29,11 +35,23 @@ type CardRow = { id: number; title: string; col: string; position: number };
 type UserRow = { username: string; email: string; password: string; full_name: string };
 type SubmissionRow = { form: string; values_json: string; submitted_at: number };
 type FileRow = { id: number; name: string; size: number; type: string; uploaded_at: number };
+type RoomMessageRow = { id: number; author: string; text: string; created_at: number };
+type RoomApprovalRecord = {
+  state: PracticeRoomApprovalState;
+  requester: string | null;
+  requesterSid: string | null;
+  approver: string | null;
+};
+
+export type RoomApprovalOutcome =
+  | { ok: true; approval: PracticeRoomApproval }
+  | { ok: false; status: 400 | 409; error: string };
 
 /**
- * 訪問者 1 人分の全状態。todo、サインイン中のユーザー、課金プラン、部品ページと練習ページのデータ
- * （連絡先、ボードのカード、フォーム送信、登録ユーザー、パスワード再設定トークン、アップロードしたファイル名、Flaky API の試行回数、メール認証コード）を持つ。
- * 訪問者ごとに別のオブジェクトを使うので、同時にテストしている 2 人が互いのデータを見ることはない。
+ * 訪問者セッション（または共有ルーム用の room:<roomId> インスタンス）の状態。
+ * todo、サインイン中のユーザー、課金プラン、部品ページと練習ページのデータ
+ * （連絡先、ボードのカード、フォーム送信、登録ユーザー、パスワード再設定トークン、アップロードしたファイル名、Flaky API の試行回数、メール認証コード、共有ルーム状態）を持つ。
+ * 共有ルーム用の room:<roomId> インスタンスを除き、訪問者ごとに別のオブジェクトを使うので互いのデータは分離される。
  */
 export class SessionDO extends DurableObject<Env> {
   private readonly sql: SqlStorage;
@@ -97,6 +115,14 @@ export class SessionDO extends DurableObject<Env> {
         size INTEGER NOT NULL,
         type TEXT NOT NULL,
         uploaded_at INTEGER NOT NULL
+      )`,
+    );
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS room_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        author TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created_at INTEGER NOT NULL
       )`,
     );
   }
@@ -404,18 +430,90 @@ export class SessionDO extends DurableObject<Env> {
     return true;
   }
 
+  async getRoomState(roomId: string, viewerSid: string): Promise<PracticeRoomState> {
+    await this.touch();
+    const record = this.readRoomApproval();
+    const messages = this.sql
+      .exec<RoomMessageRow>('SELECT id, author, text, created_at FROM room_messages ORDER BY id ASC')
+      .toArray()
+      .map(toRoomMessage);
+    return {
+      roomId,
+      approval: toRoomApproval(record, viewerSid),
+      messages,
+    };
+  }
+
+  async addRoomMessage(author: string, text: string): Promise<PracticeRoomMessage> {
+    await this.touch();
+    const row = this.sql
+      .exec<RoomMessageRow>(
+        'INSERT INTO room_messages (author, text, created_at) VALUES (?, ?, ?) RETURNING id, author, text, created_at',
+        author,
+        text,
+        Date.now(),
+      )
+      .one();
+    this.sql.exec(
+      'DELETE FROM room_messages WHERE id NOT IN (SELECT id FROM room_messages ORDER BY id DESC LIMIT ?)',
+      PRACTICE_ROOM_MAX_MESSAGES,
+    );
+    return toRoomMessage(row);
+  }
+
+  async requestRoomApproval(actor: string, requesterSid: string): Promise<PracticeRoomApproval> {
+    await this.touch();
+    const next: RoomApprovalRecord = {
+      state: 'pending',
+      requester: actor,
+      requesterSid,
+      approver: null,
+    };
+    this.setState(ROOM_APPROVAL_KEY, JSON.stringify(next));
+    return toRoomApproval(next, requesterSid);
+  }
+
+  async approveRoomRequest(actor: string, approverSid: string): Promise<RoomApprovalOutcome> {
+    await this.touch();
+    const current = this.readRoomApproval();
+    if (current.state !== 'pending') {
+      return { ok: false, status: 409, error: 'No pending approval request' };
+    }
+    if (current.requesterSid === approverSid) {
+      return { ok: false, status: 400, error: 'Approver must be a different session' };
+    }
+    const next: RoomApprovalRecord = {
+      state: 'approved',
+      requester: current.requester,
+      requesterSid: current.requesterSid,
+      approver: actor,
+    };
+    this.setState(ROOM_APPROVAL_KEY, JSON.stringify(next));
+    return { ok: true, approval: toRoomApproval(next, approverSid) };
+  }
+
   // --- テスト支援 ---
 
-  /** 新しいセッションの状態に戻す。todo なし、未サインイン、Free プラン、連絡先とカードはシード済み、アカウント・ファイル・Flaky API の試行回数・メール認証コードなし。 */
+  /** 新しいセッションの状態に戻す。todo なし、未サインイン、Free プラン、連絡先とカードはシード済み、アカウント・ファイル・Flaky API の試行回数・メール認証コード・ルーム投稿なし。 */
   async reset(): Promise<void> {
     await this.touch();
     const nextResetEpoch = this.readResetEpoch() + 1;
-    for (const table of ['todos', 'state', 'contacts', 'board_cards', 'users', 'password_tokens', 'form_submissions', 'files']) {
+    for (const table of [
+      'todos',
+      'state',
+      'contacts',
+      'board_cards',
+      'users',
+      'password_tokens',
+      'form_submissions',
+      'files',
+      'room_messages',
+    ]) {
       this.sql.exec(`DELETE FROM ${table}`);
     }
     this.setState(RESET_EPOCH_KEY, String(nextResetEpoch));
-    // 連絡先・カード・ファイルは id を 1 から振り直し、リセット後も新しいセッションと同じに見せる。todo の id は従来どおり続き番号にする。
-    this.sql.exec("DELETE FROM sqlite_sequence WHERE name IN ('contacts', 'board_cards', 'files')");
+    // 連絡先・カード・ファイル・ルーム投稿は id を 1 から振り直し、リセット後も新しいセッションと同じに見せる。todo の id は従来どおり続き番号にする。
+    this.sql.exec("DELETE FROM sqlite_sequence WHERE name IN ('contacts', 'board_cards', 'files', 'room_messages')");
   }
 
   // --- ライフサイクル ---
@@ -491,6 +589,14 @@ export class SessionDO extends DurableObject<Env> {
     const raw = this.getState(RESET_EPOCH_KEY);
     return raw !== null && /^\d+$/.test(raw) ? Number(raw) : 0;
   }
+
+  private readRoomApproval(): RoomApprovalRecord {
+    const raw = this.getState(ROOM_APPROVAL_KEY);
+    if (!raw) {
+      return { state: 'idle', requester: null, requesterSid: null, approver: null };
+    }
+    return JSON.parse(raw) as RoomApprovalRecord;
+  }
 }
 
 /** 自身のキーだけを見る。"constructor" はシードのアカウントではなく、有効なユーザー名として扱う。 */
@@ -523,4 +629,17 @@ function toSubmission(row: SubmissionRow): FormSubmission {
 
 function toFile(row: FileRow): UploadedFile {
   return { id: row.id, name: row.name, size: row.size, type: row.type, uploadedAt: row.uploaded_at };
+}
+
+function toRoomMessage(row: RoomMessageRow): PracticeRoomMessage {
+  return { id: row.id, author: row.author, text: row.text, createdAt: row.created_at };
+}
+
+function toRoomApproval(record: RoomApprovalRecord, viewerSid: string): PracticeRoomApproval {
+  return {
+    state: record.state,
+    requester: record.requester,
+    approver: record.approver,
+    canApprove: record.state === 'pending' && record.requesterSid !== null && viewerSid !== record.requesterSid,
+  };
 }

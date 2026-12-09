@@ -107,3 +107,40 @@ export interface PracticeEmailVerifyResponse {
   verified: true;
   email: string;
 }
+
+export const PRACTICE_ROOM_ID_PATTERN = /^[A-Za-z0-9_-]{4,64}$/;
+export const PRACTICE_ROOM_MAX_MESSAGES = 50;
+export const PRACTICE_ROOM_MAX_AUTHOR_LENGTH = 64;
+export const PRACTICE_ROOM_MAX_MESSAGE_LENGTH = 500;
+
+export function exceedsCodePointLimit(value: string, maxCodePoints: number): boolean {
+  let count = 0;
+  for (const _ of value) {
+    count += 1;
+    if (count > maxCodePoints) return true;
+  }
+  return false;
+}
+
+export type PracticeRoomApprovalState = 'idle' | 'pending' | 'approved';
+export type PracticeRoomApprovalAction = 'request' | 'approve';
+
+export interface PracticeRoomApproval {
+  state: PracticeRoomApprovalState;
+  requester: string | null;
+  approver: string | null;
+  canApprove: boolean;
+}
+
+export interface PracticeRoomMessage {
+  id: number;
+  author: string;
+  text: string;
+  createdAt: number;
+}
+
+export interface PracticeRoomState {
+  roomId: string;
+  approval: PracticeRoomApproval;
+  messages: PracticeRoomMessage[];
+}

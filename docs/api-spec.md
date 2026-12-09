@@ -13,7 +13,7 @@
 - セッションを持たない最初の `/api/*` リクエストに `Set-Cookie: sid=<uuid>; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400` が返ります（HTTPS 時は `; Secure` も付与）。
 - セッション ID は `^[A-Za-z0-9_-]{8,64}$` に一致する値が有効です。有効な `X-Session-Id` ヘッダー、次に有効な `sid` cookie の順で選び、どちらもなければ新しく発行します。`POST /api/session` は常に新しく発行します。ブラウザのセッションを API テストと共有したり（`browser.cookies()` → ヘッダー）、API テストが自分専用のセッションを持ったりするときに使います。
 - **24 時間**リクエストが無いセッションは自動で削除されます。
-- セッションごとに SQLite ストレージを持つ Durable Object が 1 つあり、セッション間で共有されるものはありません。
+- セッションごとに SQLite ストレージを持つ Durable Object が 1 つあり、共有ルーム練習用の `/api/practice/rooms/:roomId`（`room:<roomId>` 単位で 24 時間保持）を除いてセッション間で共有されるものはありません。
 
 ```bash
 # シェルから独立した 2 つのセッションを作る例
@@ -116,6 +116,9 @@ curl -s -c b.txt http://localhost:3000/api/todos         # [] 別のセッショ
 | `GET /api/practice/email/config` | | `200 { configured: boolean }`（サーバー環境変数 `EMAIL_API_URL` の設定有無） |
 | `POST /api/practice/email/send` | `{ email }` | `@` 無しは `400 { error: "Email must contain @" }`、`EMAIL_API_URL` 未設定は `503 { error: "Email service is not configured" }`。6 桁数字コードをメモリ上で生成して先に `EMAIL_API_URL` へ `redirect: "manual"` で `POST { to: email, subject: "Your verification code", code, text: "Code: <code>" }` を送り、`3xx` リダイレクトを含む非 2xx・通信失敗時は既存コードを上書きせず `502 { error: "Could not send verification code" }`、最初の応答が 2xx のときのみセッションの有効コードと対象 `email` を更新し（ただし送信開始後に `POST /api/reset` が完了していた場合は保存を破棄する）コードを含めず `200 { sent: true, email }` |
 | `POST /api/practice/email/verify` | `{ email, code }` | 保存済みの `email` と `code` の両方が一致したときのみ使い切りで無効化し `200 { verified: true, email }`。宛先不一致・コード不一致・未発行はいずれも保存済みコードを消費せず `400 { error: "Invalid verification code" }` |
+| `GET /api/practice/rooms/:roomId` | | `200 PracticeRoomState`。`roomId` が `^[A-Za-z0-9_-]{4,64}$` 違反なら `400`。申請者の `sid` はレスポンスに含めず、`canApprove` は `state === "pending" && ctx.sid !== requesterSid` を返す |
+| `POST /api/practice/rooms/:roomId/messages` | `{ author, text }` | `201 PracticeRoomMessage`。`roomId` 形式違反、`author`・`text` 未入力、`author` が 64 文字超（Unicode コードポイント数、`"Display name must be 64 characters or fewer"`）、`text` が 500 文字超（Unicode コードポイント数、`"Message must be 500 characters or fewer"`）は `400 { error }`。古い順に最大 50 件まで保持する |
+| `POST /api/practice/rooms/:roomId/approval` | `{ action: "request" \| "approve", actor }` | `200 PracticeRoomApproval`。`actor` 未入力や 64 文字超（Unicode コードポイント数）は `400 { error }`。`request` は `requester: actor` と内部 `requesterSid` を保存し `state: "pending"` にする。`approve` は `state !== "pending"` なら `409 { error: "No pending approval request" }`、同一 `sid` なら表示名の異同を問わず `400 { error: "Approver must be a different session" }`、別セッションなら同名でも承認して `state: "approved"` にする |
 
 ## 主な型（DTO）
 
@@ -126,3 +129,6 @@ curl -s -c b.txt http://localhost:3000/api/todos         # [] 別のセッショ
 - `Card`: `{ id: number, title: string, column: "todo" | "doing" | "done", position: number }`
 - `FormSubmission`: `{ form: "inline" | "grid" | "basic" | "block" | "horizontal", values: Record<string, string | boolean>, submittedAt: number }`
 - `UploadedFile`: `{ id: number, name: string, size: number, type: string, uploadedAt: number }`
+- `PracticeRoomApproval`: `{ state: "idle" | "pending" | "approved", requester: string | null, approver: string | null, canApprove: boolean }`
+- `PracticeRoomMessage`: `{ id: number, author: string, text: string, createdAt: number }`
+- `PracticeRoomState`: `{ roomId: string, approval: PracticeRoomApproval, messages: PracticeRoomMessage[] }`

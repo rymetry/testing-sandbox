@@ -348,6 +348,15 @@ fieldset[data-testid='filters'] label:has(input:focus-visible) {
   padding-inline: 0;
 }
 
+[data-testid='room-messages'] li {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+[data-testid='approval-status'] {
+  overflow-wrap: anywhere;
+}
+
 [data-testid='remaining'],
 [data-testid='page-summary'] {
   margin-top: var(--space-3);
@@ -1305,12 +1314,18 @@ figcaption {
 [data-testid='fetch-error']:not(:empty),
 [data-testid='flaky-error']:not(:empty),
 [data-testid='delay-error']:not(:empty),
-[data-testid='email-verify-error']:not(:empty) {
+[data-testid='email-verify-error']:not(:empty),
+[data-testid='collab-error']:not(:empty) {
   margin-top: var(--space-3);
 }
 
-[data-testid='fetched-items'] {
+[data-testid='fetched-items'],
+[data-testid='room-messages'] {
   margin-top: var(--space-3);
+}
+
+[data-testid='room-messages']:empty {
+  min-height: 1px;
 }
 
 .dropzone {

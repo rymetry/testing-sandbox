@@ -1,4 +1,3 @@
-/** クライアントも Worker と同じ型を使う。型だけなので、worker/ からは何もバンドルに入らない。 */
 export type {
   Card,
   ColumnId,
@@ -16,6 +15,11 @@ export type {
   PracticeEmailVerifyResponse,
   PracticeFlakyError,
   PracticeFlakySuccess,
+  PracticeRoomApproval,
+  PracticeRoomApprovalAction,
+  PracticeRoomApprovalState,
+  PracticeRoomMessage,
+  PracticeRoomState,
   RegisterInput,
   Todo,
   UploadedFile,
@@ -23,7 +27,12 @@ export type {
 export {
   COLUMN_IDS,
   COLUMN_NAMES,
+  exceedsCodePointLimit,
   FORM_IDS,
   PRACTICE_DEFAULT_DELAY_MS,
   PRACTICE_MAX_DELAY_MS,
+  PRACTICE_ROOM_ID_PATTERN,
+  PRACTICE_ROOM_MAX_AUTHOR_LENGTH,
+  PRACTICE_ROOM_MAX_MESSAGE_LENGTH,
+  PRACTICE_ROOM_MAX_MESSAGES,
 } from '../worker/types';

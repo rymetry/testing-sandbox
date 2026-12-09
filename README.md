@@ -4,7 +4,7 @@
 
 - **訪問者ごとにセッションが分離**されます。自分の todo・ログイン状態・プランは他の人と混ざらず、`POST /api/reset` も自分のセッションだけを初期化します。
 - マークアップは**セマンティック優先**（どのツールでも `getByRole` / `getByLabel` が効く）で、主要な要素には `data-testid` も付けています。
-- 特定のテスト課題を練習するためだけのページがあります。描画が遅いページ、同じ名前のボタンが 2 つあるページに加え、iframe / Shadow DOM・動的状態・ネットワーク／リトライ・時刻／タイマー・外部メール連携を扱う練習ページがあります。
+- 特定のテスト課題を練習するためだけのページがあります。描画が遅いページ、同じ名前のボタンが 2 つあるページに加え、iframe / Shadow DOM・動的状態・ネットワーク／リトライ・時刻／タイマー・外部メール連携・共有ルームを扱う練習ページがあります。
 - Bondar Academy の playground にあるような **UI 部品のページ**（フォーム、datepicker、ダイアログ、ポップオーバー、トースト、ツールチップ、編集できる表、ツリー、ドラッグ＆ドロップ、グラフ、登録とパスワード再設定、ファイルのダウンロードとアップロード）があります。playground と違い、すべての部品に正しいアクセシビリティ名が付いていて、状態を持つ部品は同じデータを API からも読めます。名前の無い部品だけを集めたページが 1 つだけあります。
 - このリポジトリに練習用のテストスイートは置きません。置くのは、アプリが使えることを守る最小限のテストだけです。練習用のテストは、アプリを使う教材やコースがそれぞれの側で持ちます。
 
@@ -53,14 +53,14 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | Data | `/tables/smart-table`, `/tables/tree-grid`, `/board`, `/charts` | CRUD 表、階層ツリー、ドラッグ＆ドロップボード、SVG グラフ |
 | Auth | `/login`（トップバー）, `/auth/*` | サインイン、セッション内アカウント登録、パスワード再設定 |
 | Files | `/files` | 請求書 PDF（要ログイン）・連絡先 CSV ダウンロード、アップロード |
-| Practice | `/practice/frames`, `/practice/dynamic`, `/practice/network`, `/practice/clock`, `/practice/email`, `/unnamed` | iframe・Shadow DOM、動的状態、API モック・リトライ・遅延、時刻・タイマー、外部メール認証、無名要素 |
+| Practice | `/practice/frames`, `/practice/dynamic`, `/practice/network`, `/practice/clock`, `/practice/email`, `/practice/collab`, `/unnamed` | iframe・Shadow DOM、動的状態、API モック・リトライ・遅延、時刻・タイマー、外部メール認証、複数セッション共有ルーム、無名要素 |
 
 ## ドキュメント
 
 | ドキュメント | 内容 | 主な読者 |
 | --- | --- | --- |
-| [docs/ui-spec.md](docs/ui-spec.md) | 共通シェルと全 32 ルート・404 の UI テスト契約（正本） | テスト作成者・UI 開発者・AI |
-| [docs/api-spec.md](docs/api-spec.md) | セッション隔離、`curl` 例、全 38 API と型（正本） | API テスト作成者・開発者・AI |
+| [docs/ui-spec.md](docs/ui-spec.md) | 共通シェルと全 33 ルート・404 の UI テスト契約（正本） | テスト作成者・UI 開発者・AI |
+| [docs/api-spec.md](docs/api-spec.md) | セッション隔離、`curl` 例、全 41 API と型（正本） | API テスト作成者・開発者・AI |
 | [docs/architecture/overview.md](docs/architecture/overview.md) | 構成・原則・層と入口・3 層テスト・守り方・判断の記録（正本） | 開発者・コントリビュータ・AI |
 | [docs/operations.md](docs/operations.md) | デプロイ、PR プレビュー、PR CI・Dependabot 自動マージ運用 | リポジトリ管理者・メンテナ |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | ブランチ・コミットメッセージ・PR の進め方 | コントリビュータ |
