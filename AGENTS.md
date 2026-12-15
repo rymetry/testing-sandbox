@@ -35,17 +35,16 @@
 - 変更が届く範囲(呼び出し元・テスト・設定)を先に洗い出す。
 - 既存の部品、標準機能、導入済みの依存、最小限の新しいコードの順に選ぶ。頼まれていない機能・抽象化・依存は足さない。
 - 検証、データの保護、セキュリティ、アクセシビリティは削らない（ただし `src/pages/UnnamedPage.tsx` の意図的制約を除く）。
-- 構成の正本は [docs/architecture/overview.md](docs/architecture/overview.md)。最初の土台を作る前、新しい種類の I/O(DB・外部 API・LLM など)を足す前、構造を変える前に `deciding-architecture` スキルを読む。overview.md の層と入口に反しないと実装できないときは、勝手に変えずに相談する。
+- 構成の正本は [docs/architecture/overview.md](docs/architecture/overview.md)。最初の土台を作る前、新しい種類の I/O(DB・外部 API・LLM など)を足す前、構造を変える前に読む。overview.md の層と入口に反しないと実装できないときは、勝手に変えずに相談する。
 - 命名は、名前から役割が分かるようにし、言語とフレームワークの慣習に従う。製品名・人名・チケット番号などの固有名詞を避け、内容や役割で名付ける。
 - コメントには、コードから読み取れない理由だけを簡潔に書く。Issue 番号や変更の経緯は書かない(コミットと PR に書く)。
-- テストコード（`tests/`、`scripts/*.test.mjs` など）を書く・直す前に `writing-tests` スキルを読む。条件の反転、境界値のずれ、処理の削除といった変異が入ったら失敗するテストにする。
+- テストコード（`tests/`、`scripts/*.test.mjs` など）を書く・直す前に `writing-unit-tests` スキルを読む。条件の反転、境界値のずれ、処理の削除といった変異が入ったら失敗するテストにする。
 
 ### 作業の進め方
 
 - `main` へ直接 push しない。変更は PR 経由で反映する。コミットの書き方は [CONTRIBUTING.md](CONTRIBUTING.md) に従う。
 - 完了を報告する前に `npm run typecheck`、`npm run build`、`npm run test:coverage`、`npm run test:e2e`、および変更に関係する検証（`node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh`）を実行し、結果を示す。
 - PR を作る前に差分の影響範囲、不要なコード・抽象化・依存の有無、およびテスト契約との整合をセルフレビューする。
-- 「レビューして」と依頼されたら `change-review` スキルに従う。
 
 ### 安全
 

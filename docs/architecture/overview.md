@@ -1,6 +1,6 @@
 # アーキテクチャ
 
-構成と判断の正本。書き方と更新の手順は `deciding-architecture` スキル（`.agents/skills/deciding-architecture/SKILL.md`）に従う。
+構成と判断の正本。
 
 ## 原則
 
@@ -41,7 +41,7 @@
 - `node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh` を PR CI（`.github/workflows/pr-ci.yml`）で毎回実行する。`scripts/ui-contract.test.mjs` が `MAIN_LINKS` 順序・ラベル・パス、全ナビゲーションリンク間の部分一致衝突、共通シェル（`src/shell/` 再帰走査＋`src/auth.tsx`＋`index.html`）への禁止ロール・外部 UI 部品・生 HTML 注入の非混入、`src/styles/tokens.css` の WCAG AA / 1.4.11 コントラスト比・トークン網羅性・Dark 2 ブロック整合性を自動で守る。
 - `npm run test:coverage`（Vitest）を PR CI で毎回実行し、カバレッジ（V8、閾値なし）の表をジョブのサマリーに出す。`test:coverage` は Unit をカバレッジ付きで実行し、続けて Integration をカバレッジなしで実行するので、数字に入るのは Unit が実行したコードだけ。Worker の API ハンドラや画面は Unit の対象外なので、全体の割合は低く出る。
 - `npm run test:e2e`（e2e）を PR CI の別ジョブ `e2e` で毎回実行し、失敗したら `.e2e/` を artifact に残す。ブランチ保護の必須チェックは `typecheck-build` だけだが、Dependabot の自動マージは PR CI 全体の成功で起動するので、`e2e` が落ちた PR は自動ではマージされない。
-- 静的ガードでは捕まえられない箇所（`src/shell/`・`src/auth.tsx` 外に置かれた共通ラッパー部品、DOM 参照経由の間接的な属性操作、実 CSS で `CONTRAST_PAIRS` 未登録の既存トークン同士を組み合わせた新規前景/背景ペアと `CONTRAST_PAIRS` 追記漏れ、`src/styles/tokens.css` 外の直書き色、`opacity` 合成、各ページの [docs/ui-spec.md](../ui-spec.md) 個別契約、`src/pages/UnnamedPage.tsx` の無名仕様維持、`src/` から `worker/api/` 等への直接参照）は、`change-review` スキルの「UI・アクセシビリティ契約」観点と [docs/ui-spec.md](../ui-spec.md) 照合で守る。
+- 静的ガードでは捕まえられない箇所（`src/shell/`・`src/auth.tsx` 外に置かれた共通ラッパー部品、DOM 参照経由の間接的な属性操作、実 CSS で `CONTRAST_PAIRS` 未登録の既存トークン同士を組み合わせた新規前景/背景ペアと `CONTRAST_PAIRS` 追記漏れ、`src/styles/tokens.css` 外の直書き色、`opacity` 合成、各ページの [docs/ui-spec.md](../ui-spec.md) 個別契約、`src/pages/UnnamedPage.tsx` の無名仕様維持、`src/` から `worker/api/` 等への直接参照）は、レビューでの [docs/ui-spec.md](../ui-spec.md) との照合で守る。
 
 ## 後で決めること
 
