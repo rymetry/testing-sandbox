@@ -1,6 +1,6 @@
 # アーキテクチャ
 
-構成と判断の正本。書き方と更新の手順は `deciding-architecture` スキル（`.agents/skills/deciding-architecture/SKILL.md`）に従う。
+構成と判断の正本。
 
 ## 原則
 
@@ -20,7 +20,7 @@
 | --- | --- | --- |
 | Runtime | Browser (ES2022) / Cloudflare Workers | 開発・ビルド・運用スクリプトは Node.js 24.8+ |
 | Hosting | Cloudflare Workers | Static Assets + Worker + Durable Objects（Free プラン対応） |
-| Framework | Vite 8 + React 19 + React Router v7 (`@cloudflare/vite-plugin`, `@vitejs/plugin-react`) | Declarative モードの軽量 SPA。状態管理・UI 部品ライブラリは入れない |
+| Framework | Vite 8 + React 19 + React Router v8 (`@cloudflare/vite-plugin`, `@vitejs/plugin-react`) | Declarative モードの軽量 SPA。状態管理・UI 部品ライブラリは入れない |
 | Data | Cloudflare Durable Objects SQLite (`SessionDO`) | 訪問者セッション単位で分離（cookie `sid` または `X-Session-Id`、24 時間 TTL）。`/practice/collab` の共有ルームのみ `room:<roomId>` 名の `SessionDO` インスタンスで同一 TTL を共有する。テーマは `localStorage` |
 | Test | Vitest 5 + `@vitest/coverage-v8`（`tests/unit/`, `tests/integration/`）/ e2e 0.26 + `@e2e-dev/web` 0.17（`tests/e2e/`、Chromium のみ）/ `node --test` (`scripts/*.test.mjs`) / `bash .agents/hooks/self-test.sh` | Unit は境界値や変換を間違えやすい純粋ロジックを Node 上で守る。Integration は [docs/api-spec.md](../api-spec.md) の API 契約とセッション分離を、`globalSetup` で起動した実 Worker（Vite の `createServer()` + `@cloudflare/vite-plugin`、空きポート、`persistState: false` で状態はメモリ上だけ）に HTTP 越しで守る。テストごとにランダムな `X-Session-Id` で Durable Object を分ける。設定は `vite.config.ts` と別の `vitest.config.ts`（Unit に cloudflare plugin を読ませない）。E2E はビルド済みアプリの主要な利用フローを、`e2e.config.ts` の `app.command` が起動した `npm run preview`（`127.0.0.1` の、e2e が実行ごとに選ぶ空きポート。別の作業ツリーと同時に走らせられるよう、Worker の inspector は開かない）に対して守る。`agent.*`・モデル・API キーは使わず、`test` / `expect` / `screen` の決定的な API だけで書く。テストごとに新しいブラウザコンテキスト（= 新しい `sid`）になるので後始末は要らない。型検査は `npm run typecheck`、デプロイ束確認は `wrangler deploy --dry-run` |
 
@@ -41,7 +41,7 @@
 - `node --test scripts/dependabot-policy.test.mjs`、`node --test scripts/ui-contract.test.mjs`、`bash .agents/hooks/self-test.sh` を PR CI（`.github/workflows/pr-ci.yml`）で毎回実行する。`scripts/ui-contract.test.mjs` が `MAIN_LINKS` 順序・ラベル・パス、全ナビゲーションリンク間の部分一致衝突、共通シェル（`src/shell/` 再帰走査＋`src/auth.tsx`＋`index.html`）への禁止ロール・外部 UI 部品・生 HTML 注入の非混入、`src/styles/tokens.css` の WCAG AA / 1.4.11 コントラスト比・トークン網羅性・Dark 2 ブロック整合性を自動で守る。
 - `npm run test:coverage`（Vitest）を PR CI で毎回実行し、カバレッジ（V8、閾値なし）の表をジョブのサマリーに出す。`test:coverage` は Unit をカバレッジ付きで実行し、続けて Integration をカバレッジなしで実行するので、数字に入るのは Unit が実行したコードだけ。Worker の API ハンドラや画面は Unit の対象外なので、全体の割合は低く出る。
 - `npm run test:e2e`（e2e）を PR CI の別ジョブ `e2e` で毎回実行し、失敗したら `.e2e/` を artifact に残す。ブランチ保護の必須チェックは `typecheck-build` だけだが、Dependabot の自動マージは PR CI 全体の成功で起動するので、`e2e` が落ちた PR は自動ではマージされない。
-- 静的ガードでは捕まえられない箇所（`src/shell/`・`src/auth.tsx` 外に置かれた共通ラッパー部品、DOM 参照経由の間接的な属性操作、実 CSS で `CONTRAST_PAIRS` 未登録の既存トークン同士を組み合わせた新規前景/背景ペアと `CONTRAST_PAIRS` 追記漏れ、`src/styles/tokens.css` 外の直書き色、`opacity` 合成、各ページの [docs/ui-spec.md](../ui-spec.md) 個別契約、`src/pages/UnnamedPage.tsx` の無名仕様維持、`src/` から `worker/api/` 等への直接参照）は、`change-review` スキルの「UI・アクセシビリティ契約」観点と [docs/ui-spec.md](../ui-spec.md) 照合で守る。
+- 静的ガードでは捕まえられない箇所（`src/shell/`・`src/auth.tsx` 外に置かれた共通ラッパー部品、DOM 参照経由の間接的な属性操作、実 CSS で `CONTRAST_PAIRS` 未登録の既存トークン同士を組み合わせた新規前景/背景ペアと `CONTRAST_PAIRS` 追記漏れ、`src/styles/tokens.css` 外の直書き色、`opacity` 合成、各ページの [docs/ui-spec.md](../ui-spec.md) 個別契約、`src/pages/UnnamedPage.tsx` の無名仕様維持、`src/` から `worker/api/` 等への直接参照）は、レビューでの [docs/ui-spec.md](../ui-spec.md) との照合で守る。
 
 ## 後で決めること
 

@@ -66,6 +66,21 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | [CONTRIBUTING.md](CONTRIBUTING.md) | ブランチ・コミットメッセージ・PR の進め方 | コントリビュータ |
 | [AGENTS.md](AGENTS.md) | 開発コマンド、契約保護、AI エージェント共通ルール | 開発者・AI エージェント |
 
+## AI エージェントの設定
+
+ルール・スキル・hook の正本を 1 か所に置き、各エージェントの設定はそれを参照します。
+
+| | ルール | スキル | hook |
+| --- | --- | --- | --- |
+| **正本** | `AGENTS.md` | `.agents/skills/` | `.agents/hooks/` |
+| **Claude Code** | `CLAUDE.md` が `AGENTS.md` を取り込む | `.claude/skills/` の相対シンボリックリンク | `.claude/settings.json` |
+| **Codex** | `AGENTS.md` を直接読む | `.agents/skills/` を直接読む | `.codex/hooks.json` |
+| **Antigravity** | `AGENTS.md` を直接読む | `.agents/skills/` を直接読む | `.agents/hooks.json` |
+
+- コマンド実行前の hook はどのエージェントでも `jq` が必要です。`jq` がない環境では `git push` を含むコマンドの実行が停止します。
+- Antigravity に配線しているのはコマンド実行前の検査のみで、コンフリクトマーカーの検出（`stop-verify.sh`）は Claude Code と Codex で動きます。
+- スキルを足すときは `.agents/skills/<名前>/SKILL.md` を作り、`.claude/skills/<名前>` に `../../.agents/skills/<名前>` への相対シンボリックリンクを張ります。
+
 ## ライセンス
 
 [MIT](LICENSE)

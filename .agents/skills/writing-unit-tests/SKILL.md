@@ -1,5 +1,5 @@
 ---
-name: writing-tests
+name: writing-unit-tests
 description: テストコードを書く・直す・レビューするときの指針。テストの追加、失敗するテストの修正、テストの穴埋め、unit test / integration test / spec ファイル(scripts/*.test.mjs など)の作成や編集を行うときに、書き始める前に読む。
 ---
 
