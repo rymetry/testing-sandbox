@@ -15,7 +15,7 @@
 - サイドバー "Main" の "Todos"
 - Home の "Pages" 一覧にある Todos のカード
 - `/todos` を直接開く
-- サインインまたは登録に成功した後の移動先（サインインは [billing.md](billing.md) で通る）
+- サインインまたは登録に成功した後の移動先（サインインは [billing.md](billing.md) で通る。登録画面は未マップのため [README.md](README.md) 参照）
 
 ## verify.mjs での操作
 

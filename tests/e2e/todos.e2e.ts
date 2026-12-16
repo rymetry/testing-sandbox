@@ -1,34 +1,97 @@
-import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
+import { beforeEach, describe, test } from '@e2e-dev/web';
+import { expect, type Screen } from 'e2e';
 
-test('adds, completes, and deletes todos, and keeps them after a reload', async ({ app, screen, browser }) => {
-  await app.open('/todos');
-  const list = screen.getByRole('list', 'Todos');
-  const remaining = screen.getByRole('status');
-  await expect(list.getByRole('listitem')).toHaveCount(0);
-  await expect(remaining).toHaveText('0 remaining');
+const firstTodo = 'Write the release notes';
+const secondTodo = 'Book the venue';
 
-  for (const title of ['Write the release notes', 'Book the venue', 'Order the badges']) {
-    await screen.getByLabel('New todo').fill(title);
-    await screen.getByRole('button', 'Add').click();
-    await expect(list.getByRole('checkbox', title)).toBeVisible();
-  }
-  await expect(list.getByRole('listitem')).toHaveCount(3);
-  await expect(remaining).toHaveText('3 remaining');
+async function addTodo(screen: Screen, title: string) {
+  await screen.getByLabel('New todo').fill(title);
+  await screen.getByRole('button', 'Add').click();
+  await screen.getByRole('list', 'Todos').getByRole('checkbox', title).waitFor();
+}
 
-  const booked = list.getByRole('checkbox', 'Book the venue');
-  await booked.check();
-  await expect(remaining).toHaveText('2 remaining');
-  // 保存中は disabled になる。保存が終わる前にリロードすると完了が残らない。
-  await expect(booked).toBeEnabled();
+describe('todos', () => {
+  beforeEach(async ({ app }) => {
+    await app.open('/todos');
+  });
 
-  await list.getByRole('listitem').filter({ hasText: 'Order the badges' }).getByRole('button', 'Delete').click();
-  await expect(list.getByRole('listitem')).toHaveCount(2);
-  await expect(remaining).toHaveText('1 remaining');
+  test('starts with an empty todo list', async ({ screen }) => {
+    const list = screen.getByRole('list', 'Todos');
 
-  await browser.reload();
-  await expect(list.getByRole('listitem')).toHaveCount(2);
-  await expect(list.getByRole('checkbox', 'Write the release notes')).toBeChecked({ checked: false });
-  await expect(list.getByRole('checkbox', 'Book the venue')).toBeChecked();
-  await expect(remaining).toHaveText('1 remaining');
+    await expect(list.getByRole('listitem')).toHaveCount(0);
+    await expect(screen.getByRole('status')).toHaveText('0 remaining');
+  });
+
+  test('adds todos to the list', async ({ screen }) => {
+    const list = screen.getByRole('list', 'Todos');
+
+    await addTodo(screen, firstTodo);
+    await addTodo(screen, secondTodo);
+
+    await expect(list.getByRole('listitem')).toHaveCount(2);
+    await expect(list.getByRole('checkbox', firstTodo)).not.toBeChecked();
+    await expect(list.getByRole('checkbox', secondTodo)).not.toBeChecked();
+    await expect(screen.getByRole('status')).toHaveText('2 remaining');
+  });
+
+  test('marks the second todo as done without changing the first', async ({ screen }) => {
+    const list = screen.getByRole('list', 'Todos');
+    const first = list.getByRole('checkbox', firstTodo);
+    const second = list.getByRole('checkbox', secondTodo);
+    await addTodo(screen, firstTodo);
+    await addTodo(screen, secondTodo);
+
+    await second.check();
+
+    await expect(second).toBeChecked();
+    await expect(second).toBeEnabled();
+    await expect(first).not.toBeChecked();
+    await expect(screen.getByRole('status')).toHaveText('1 remaining');
+  });
+
+  test('deletes the second todo without changing the first', async ({ screen }) => {
+    const list = screen.getByRole('list', 'Todos');
+    await addTodo(screen, firstTodo);
+    await addTodo(screen, secondTodo);
+
+    await list.getByRole('listitem').filter({ hasText: secondTodo }).getByRole('button', 'Delete').click();
+
+    await expect(list.getByRole('listitem')).toHaveCount(1);
+    await expect(list.getByRole('checkbox', secondTodo)).toHaveCount(0);
+    await expect(list.getByRole('checkbox', firstTodo)).toBeVisible();
+    await expect(list.getByRole('checkbox', firstTodo)).not.toBeChecked();
+    await expect(screen.getByRole('status')).toHaveText('1 remaining');
+  });
+
+  test('keeps a completed todo checked after a reload', async ({ browser, screen }) => {
+    const list = screen.getByRole('list', 'Todos');
+    await addTodo(screen, firstTodo);
+    await addTodo(screen, secondTodo);
+    await list.getByRole('checkbox', secondTodo).check();
+    // 保存中は disabled になる。保存が終わる前にリロードすると完了が残らない。
+    await list.getByRole('checkbox', secondTodo, { checked: true, disabled: false }).waitFor();
+
+    await browser.reload();
+
+    await expect(list.getByRole('listitem')).toHaveCount(2);
+    await expect(list.getByRole('checkbox', firstTodo)).not.toBeChecked();
+    await expect(list.getByRole('checkbox', secondTodo)).toBeChecked();
+    await expect(screen.getByRole('status')).toHaveText('1 remaining');
+  });
+
+  test('keeps a deleted todo removed after a reload', async ({ browser, screen }) => {
+    const list = screen.getByRole('list', 'Todos');
+    await addTodo(screen, firstTodo);
+    await addTodo(screen, secondTodo);
+    await list.getByRole('listitem').filter({ hasText: secondTodo }).getByRole('button', 'Delete').click();
+    await screen.getByRole('status').filter({ hasText: /^1 remaining$/ }).waitFor();
+
+    await browser.reload();
+
+    await expect(list.getByRole('listitem')).toHaveCount(1);
+    await expect(list.getByRole('checkbox', secondTodo)).toHaveCount(0);
+    await expect(list.getByRole('checkbox', firstTodo)).toBeVisible();
+    await expect(list.getByRole('checkbox', firstTodo)).not.toBeChecked();
+    await expect(screen.getByRole('status')).toHaveText('1 remaining');
+  });
 });

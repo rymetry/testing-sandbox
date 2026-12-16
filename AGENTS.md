@@ -8,10 +8,12 @@
 - Typecheck: `npm run typecheck`（`src/`・`worker/`・`tests/` を型チェック）
 - Build: `npm run build`（クライアントと Worker を `dist/` にビルド）
 - Tests: `npm test`（Vitest、`tests/unit/`・`tests/integration/`）。カバレッジ（Unit のみ）の表も出すときは `npm run test:coverage`
-- E2E tests: `npm run test:e2e`（ビルドして `npm run preview` を e2e が選んだ空きポートで起動し、`tests/e2e/` を Chromium で実行。別の作業ツリーとは同時に実行できるが、同じ作業ツリーでの同時実行は `dist/`・`.wrangler/state`・`.e2e/` を取り合うので不可）
+- E2E tests: `npm run test:e2e`（ビルドして `npm run preview` を e2e が選んだ空きポートで起動し、`tests/e2e/` を Chromium で実行。別の作業ツリーとは同時に実行できるが、同じ作業ツリーでの同時実行は `dist/`・`.wrangler/state`・`.e2e/` を取り合うので不可）。ビルド済み成果物に対して単体テストやデバッグオプションを回すときは `npm run test:e2e:run -- tests/e2e/<file>.e2e.ts:<line> --action-timeout 5000 --retries 0` を使う
 - Policy tests: `node --test scripts/dependabot-policy.test.mjs`
 - UI contract tests: `node --test scripts/ui-contract.test.mjs`
+- Skill sync tests: `node --test scripts/sync-skills.test.mjs`
 - Hook self-test: `bash .agents/hooks/self-test.sh`
+- Skill sync check: `bash .github/scripts/sync-skills.sh --check`（パッケージ同梱の `e2e` スキルを写し直すときは `--check` を外して実行）
 
 ## ルール
 
@@ -30,6 +32,7 @@
 - コード内の名前は内容や役割で付け、自分たちの製品名・人名・チケット番号は入れない(連携先のサービスやライブラリの名前は、それが役割を表すなら使ってよい)。
 - コメントには、コードから読み取れない理由だけを簡潔に書く。Issue 番号や変更の経緯は書かない(コミットと PR に書く)。
 - テストコードを書く・直す・レビューする前に、[`writing-unit-tests` スキル](.agents/skills/writing-unit-tests/SKILL.md)を読む。
+- E2E テスト（`tests/e2e/`）を書く・直す・実行する前に、[`e2e` スキル](.agents/skills/e2e/SKILL.md)も読む。ただしこのリポジトリではモデル未設定の決定論的 API だけを使い（`agent.*`・`e2e mcp`・`e2e explore` は使わない）、テスト範囲は最小限にとどめ、単体実行は `npm run test:e2e:run -- ...` を使う（`npx e2e` などを直接実行するときも `E2E_TELEMETRY_DISABLED=1` が必須で、欠落時は PreToolUse hook が止める）。
 
 ### 作業の進め方
 
@@ -46,8 +49,8 @@
 ### このサイト固有のルール
 
 - 構成の正本は [docs/architecture/overview.md](docs/architecture/overview.md)。最初の土台を作る前、新しい種類の I/O(DB・外部 API・LLM など)を足す前、構造を変える前に読む。overview.md の層と入口に反しないと実装できないときは、勝手に変えずに相談する。
-- 完了を報告する前の検証では、`npm run typecheck`、`npm run build`、`npm run test:coverage`、`npm run test:e2e` と、変更に関係する Policy tests・UI contract tests・Hook self-test を実行する。
-- サイトの動作は `verify-testing-sandbox` スキルで確かめる。スキルの手順が古くなっていたら、あわせて直す。
+- 完了を報告する前の検証では、`npm run typecheck`、`npm run build`、`npm run test:coverage`、`npm run test:e2e`、`bash .github/scripts/sync-skills.sh --check` と、変更に関係する Policy tests・UI contract tests・Skill sync tests・Hook self-test を実行する。
+- サイトの動作は `verify-testing-sandbox` スキルで確かめる（`e2e mcp` は使わない）。スキルの手順が古くなっていたら、あわせて直す。
 - アプリ UI のロケータ対象文言（見出し、ボタン、ラベル、ステータスなど）は英語にする。
 - サイトの変更でアクセシビリティを損なわない（下の契約にある `src/pages/UnnamedPage.tsx` を除く）。
 - このアプリは外部の E2E / UI テスト自動化スイートの「的」として使われる。次の契約を意図なく壊さない。

@@ -24,6 +24,7 @@ jobs:
           package-manager-cache: false
       - run: bash .agents/hooks/self-test.sh
       - run: npm ci
+      - run: bash .github/scripts/sync-skills.sh --check
       - run: npm run typecheck
       - run: npm run build
       - name: Check Worker deployment bundle (dry run)
@@ -34,6 +35,7 @@ jobs:
           ./node_modules/.bin/wrangler deploy --dry-run --outdir "$outdir"
       - run: node --test scripts/dependabot-policy.test.mjs
       - run: node --test scripts/ui-contract.test.mjs
+      - run: node --test scripts/sync-skills.test.mjs
       - name: Tests with coverage
         run: |
           npm run test:coverage

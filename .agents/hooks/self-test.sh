@@ -321,6 +321,61 @@ touch "$glob_dir/mfeature"
 expect 'policy does not expand globs against files in its working directory' "2 $blocked_reason" \
   "$(cd "$glob_dir" && result_of run_policy 'git push -f origin m*')"
 
+# e2e / e2e-web CLI を直接実行するときはテレメトリ抑止が必須。npm run test:e2e* や引用・heredoc 内の文言は通す。
+telemetry_blocked_reason='Blocked: e2e CLI を直接実行するときは E2E_TELEMETRY_DISABLED=1 を付けるか npm run test:e2e / npm run test:e2e:run を使ってください。'
+expect_telemetry_both() {
+  local decision="$1" command="$2" expected="$allowed"
+  [ "$decision" = allow ] || expected="2 $telemetry_blocked_reason"
+  expect "policy telemetry: $decision: $command" "$expected" "$(result_of run_policy "$command")"
+  expect "json decision telemetry: $decision: $command" "$decision" "$(json_decision "$command")"
+}
+
+on_branch feature
+expect_telemetry_both deny 'npx e2e run tests/e2e/todos.e2e.ts:25 --action-timeout 5000 --retries 0'
+expect_telemetry_both deny 'npx e2e list'
+expect_telemetry_both deny 'npx --no-install -y e2e run'
+expect_telemetry_both deny 'npm exec -- e2e list'
+expect_telemetry_both deny 'npm x -- e2e run'
+expect_telemetry_both deny './node_modules/.bin/e2e list'
+expect_telemetry_both deny 'e2e run'
+expect_telemetry_both deny 'npx e2e-web install chromium'
+expect_telemetry_both deny 'E2E_TELEMETRY_DISABLED=0 npx e2e list'
+expect_telemetry_both deny 'E2E_TELEMETRY_DISABLED=false npx e2e list'
+expect_telemetry_both deny 'DO_NOT_TRACK=0 npx e2e list'
+expect_telemetry_both deny 'E2E_TELEMETRY_DISABLED=1 npm run build && npx e2e run'
+expect_telemetry_both deny 'export E2E_TELEMETRY_DISABLED=1 && E2E_TELEMETRY_DISABLED=0 npx e2e list'
+expect_telemetry_both deny 'export E2E_TELEMETRY_DISABLED=1 && unset E2E_TELEMETRY_DISABLED && npx e2e list'
+expect_telemetry_both deny 'export E2E_TELEMETRY_DISABLED=1 && env -i npx e2e list'
+expect_telemetry_both deny 'export E2E_TELEMETRY_DISABLED=1 && env -u E2E_TELEMETRY_DISABLED npx e2e list'
+expect_telemetry_both deny 'for i in 1 2; do npx e2e run; done'
+expect_telemetry_both deny 'if npx e2e list; then echo ok; fi'
+expect_telemetry_both deny 'if false; then npx e2e list; fi'
+expect_telemetry_both deny 'if false; then true; elif npx e2e list; then true; fi'
+expect_telemetry_both deny 'if false; then true; else npx e2e list; fi'
+expect_telemetry_both deny 'while npx e2e list; do break; done'
+expect_telemetry_both deny 'until npx e2e list; do break; done'
+expect_telemetry_both deny '! npx e2e list'
+expect_telemetry_both deny '{ npx e2e list; }'
+expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 npx e2e run tests/e2e/todos.e2e.ts:25 --action-timeout 5000 --retries 0'
+expect_telemetry_both allow 'for i in 1 2; do E2E_TELEMETRY_DISABLED=1 npx e2e run; done'
+expect_telemetry_both allow 'if E2E_TELEMETRY_DISABLED=1 npx e2e list; then echo ok; fi'
+expect_telemetry_both allow 'if true; then echo "npx e2e"; fi'
+expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED="1" npx e2e list'
+expect_telemetry_both allow 'DO_NOT_TRACK=1 npx e2e list'
+expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=true ./node_modules/.bin/e2e list'
+expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 npx e2e-web install chromium'
+expect_telemetry_both allow 'env E2E_TELEMETRY_DISABLED=1 npx e2e list'
+expect_telemetry_both allow 'export E2E_TELEMETRY_DISABLED=1 && npx e2e run'
+expect_telemetry_both allow 'export E2E_TELEMETRY_DISABLED=1 && DO_NOT_TRACK=0 npx e2e list'
+expect_telemetry_both allow 'npm run test:e2e'
+expect_telemetry_both allow 'npm run test:e2e:run -- tests/e2e/todos.e2e.ts:25 --action-timeout 5000 --retries 0'
+expect_telemetry_both allow 'git commit -m "docs: `npx e2e run` の制約を追加"'
+expect_telemetry_both allow $'git commit -m "line 1\nnpx e2e run\nline 3"'
+expect_telemetry_both allow $'cat <<\'EOF\'\nnpx e2e run tests/e2e/todos.e2e.ts:25\nEOF'
+expect_telemetry_both allow 'rg "npx e2e" AGENTS.md'
+expect_telemetry_both allow 'ls tests/e2e'
+expect_telemetry_both allow 'echo ok # npx e2e run'
+
 printf 'resolved\n<<<<<<<<\n<<<<<<<HEAD\n========\n>>>>>>>main\n|||||||base\n' > "$repository/file.txt"
 git -C "$repository" add file.txt
 expect 'stop-verify passes without conflict markers' 0 \
