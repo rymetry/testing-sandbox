@@ -24,6 +24,7 @@ jobs:
           package-manager-cache: false
       - run: bash .agents/hooks/self-test.sh
       - run: npm ci
+      - run: bash .github/scripts/sync-skills.sh --check
       - run: npm run typecheck
       - run: npm run build
       - name: Check Worker deployment bundle (dry run)

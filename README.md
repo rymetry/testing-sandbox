@@ -80,6 +80,7 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 - コマンド実行前の hook はどのエージェントでも `jq` が必要です。`jq` がない環境では `git push` を含むコマンドの実行が停止します。
 - Antigravity に配線しているのはコマンド実行前の検査のみで、コンフリクトマーカーの検出（`stop-verify.sh`）は Claude Code と Codex で動きます。
 - スキルを足すときは `.agents/skills/<名前>/SKILL.md` を作り、`.claude/skills/<名前>` に `../../.agents/skills/<名前>` への相対シンボリックリンクを張ります。
+- パッケージ同梱の `e2e` スキルは `bash .github/scripts/sync-skills.sh` で `.agents/skills/e2e/` と `.claude/skills/e2e` に写し、`bash .github/scripts/sync-skills.sh --check` で差分がないことを確かめます。
 
 ## ライセンス
 
