@@ -40,14 +40,22 @@ describe('shared room practice', () => {
     await expect(screen.getByTestId('collab-error').getByRole('alert')).toHaveText('Room ID is required');
   });
 
-  test('generates a valid room ID and requires a display name before joining', async ({ app, screen }) => {
+  test('generates a valid room ID', async ({ app, screen }) => {
     await app.open('/practice/collab');
     const setup = screen.getByRole('region', 'Room setup');
 
     await setup.getByRole('button', 'Generate room').click();
-    await setup.getByRole('button', 'Join room').click();
 
     await expect(setup.getByRole('textbox', 'Room ID')).toHaveValue(/^[A-Za-z0-9_-]{4,64}$/);
+  });
+
+  test('validates that display name is required before joining', async ({ app, screen }) => {
+    await app.open('/practice/collab');
+    const setup = screen.getByRole('region', 'Room setup');
+    await setup.getByRole('textbox', 'Room ID').fill('demo-room');
+
+    await setup.getByRole('button', 'Join room').click();
+
     await expect(screen.getByTestId('collab-error').getByRole('alert')).toHaveText('Display name is required');
   });
 
@@ -63,14 +71,9 @@ describe('shared room practice', () => {
   });
 
   test('prefills the room ID from the room query parameter', async ({ app, screen }) => {
-    await app.open('/practice/collab');
-    const roomId = await joinNewRoom(screen, 'Alice');
+    await app.open('/practice/collab?room=demo-room');
 
-    await using host = await launch(web(), { app: { url: app.baseUrl } });
-    const peer = await host.newSession();
-    await peer.app.open(`/practice/collab?room=${encodeURIComponent(roomId)}`);
-
-    await expect(peer.screen.getByRole('region', 'Room setup').getByRole('textbox', 'Room ID')).toHaveValue(roomId);
+    await expect(screen.getByRole('region', 'Room setup').getByRole('textbox', 'Room ID')).toHaveValue('demo-room');
   });
 
   test('syncs chat messages across two independent sessions', async ({ app, screen }) => {

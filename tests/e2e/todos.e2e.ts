@@ -63,7 +63,7 @@ describe('todos', () => {
     await expect(screen.getByRole('status')).toHaveText('1 remaining');
   });
 
-  test('keeps completed and remaining todos after a reload', async ({ browser, screen }) => {
+  test('keeps a completed todo checked after a reload', async ({ browser, screen }) => {
     const list = screen.getByRole('list', 'Todos');
     await addTodo(screen, firstTodo);
     await addTodo(screen, secondTodo);
@@ -76,6 +76,22 @@ describe('todos', () => {
     await expect(list.getByRole('listitem')).toHaveCount(2);
     await expect(list.getByRole('checkbox', firstTodo)).not.toBeChecked();
     await expect(list.getByRole('checkbox', secondTodo)).toBeChecked();
+    await expect(screen.getByRole('status')).toHaveText('1 remaining');
+  });
+
+  test('keeps a deleted todo removed after a reload', async ({ browser, screen }) => {
+    const list = screen.getByRole('list', 'Todos');
+    await addTodo(screen, firstTodo);
+    await addTodo(screen, secondTodo);
+    await list.getByRole('listitem').filter({ hasText: secondTodo }).getByRole('button', 'Delete').click();
+    await screen.getByRole('status').filter({ hasText: /^1 remaining$/ }).waitFor();
+
+    await browser.reload();
+
+    await expect(list.getByRole('listitem')).toHaveCount(1);
+    await expect(list.getByRole('checkbox', secondTodo)).toHaveCount(0);
+    await expect(list.getByRole('checkbox', firstTodo)).toBeVisible();
+    await expect(list.getByRole('checkbox', firstTodo)).not.toBeChecked();
     await expect(screen.getByRole('status')).toHaveText('1 remaining');
   });
 });

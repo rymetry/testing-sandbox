@@ -4,24 +4,32 @@ import { expect, type App, type Screen } from 'e2e';
 const BUSINESS_HOUR_CASES = [
   {
     label: '08:59:59 UTC (just before opening)',
+    initialIso: '2026-12-09T12:00:00Z',
+    initialWindowText: 'Open (09:00-18:00 UTC)',
     iso: '2026-12-09T08:59:59Z',
     formatted: '2026-12-09 08:59:59 UTC',
     windowText: 'Closed (outside 09:00-18:00 UTC)',
   },
   {
     label: '09:00:00 UTC (opening boundary)',
+    initialIso: '2026-12-09T08:00:00Z',
+    initialWindowText: 'Closed (outside 09:00-18:00 UTC)',
     iso: '2026-12-09T09:00:00Z',
     formatted: '2026-12-09 09:00:00 UTC',
     windowText: 'Open (09:00-18:00 UTC)',
   },
   {
     label: '17:59:59 UTC (just before closing)',
+    initialIso: '2026-12-09T18:30:00Z',
+    initialWindowText: 'Closed (outside 09:00-18:00 UTC)',
     iso: '2026-12-09T17:59:59Z',
     formatted: '2026-12-09 17:59:59 UTC',
     windowText: 'Open (09:00-18:00 UTC)',
   },
   {
     label: '18:00:00 UTC (closing boundary)',
+    initialIso: '2026-12-09T12:00:00Z',
+    initialWindowText: 'Open (09:00-18:00 UTC)',
     iso: '2026-12-09T18:00:00Z',
     formatted: '2026-12-09 18:00:00 UTC',
     windowText: 'Closed (outside 09:00-18:00 UTC)',
@@ -63,9 +71,10 @@ describe('clock and timers practice', () => {
 
   test.each(BUSINESS_HOUR_CASES)(
     'reports UTC business hours at $label',
-    async ({ iso, formatted, windowText }, { app, browser, screen }) => {
-      await openClockPage(app, browser, screen, '2026-12-09T08:59:59Z');
+    async ({ initialIso, initialWindowText, iso, formatted, windowText }, { app, browser, screen }) => {
+      await openClockPage(app, browser, screen, initialIso);
       const businessRegion = screen.getByRole('region', 'Business hours');
+      await businessRegion.getByRole('status', 'Service window').filter({ hasText: initialWindowText }).waitFor();
 
       await browser.clock.setFixedTime(iso);
       await businessRegion.getByRole('button', 'Check time').click();
@@ -159,6 +168,21 @@ describe('clock and timers practice', () => {
     await browser.clock.runFor(500);
 
     await expect(heartbeatCount).toHaveText('Ticks: 1');
+  });
+
+  test('restarts a running countdown to 60s without keeping the earlier timer', async ({ app, browser, screen }) => {
+    await openClockPage(app, browser, screen, '2026-12-09T10:00:00Z');
+    const countdownRegion = screen.getByRole('region', 'Token countdown');
+    const countdownStatus = countdownRegion.getByRole('status', 'Countdown status');
+    await countdownRegion.getByRole('button', 'Start 60s countdown').click();
+    await browser.clock.fastForward('00:21');
+    await countdownStatus.filter({ hasText: /^Expires in 39s$/ }).waitFor();
+
+    await countdownRegion.getByRole('button', 'Start 60s countdown').click();
+    await countdownStatus.filter({ hasText: /^Expires in 60s$/ }).waitFor();
+    await browser.clock.fastForward('00:45');
+
+    await expect(countdownStatus).toHaveText('Expires in 15s');
   });
 
   test('restarts the countdown to 60s after it expires', async ({ app, browser, screen }) => {

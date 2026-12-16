@@ -18,7 +18,7 @@ describe('navigation', () => {
   });
 
   test.each(OPEN_LINKS)('opens $label from the sidebar', async ({ label, href }, { app, screen, browser }) => {
-    await app.open('/');
+    await app.open(href === '/' ? '/todos' : '/');
 
     await screen.getByRole('navigation', 'Main').getByRole('link', label).click();
 
