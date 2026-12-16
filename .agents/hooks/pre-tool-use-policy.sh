@@ -212,7 +212,7 @@ is_e2e_without_telemetry_opt_out() {
           export) state=export ;;
           unset) state=unset ;;
           env) state=env ;;
-          command|exec|time) ;;
+          command|exec|time|if|then|elif|else|do|while|until|'!'|'{') ;;
           npx|*/npx) state=npx ;;
           npm|*/npm) state=npm ;;
           e2e|*/e2e|e2e-web|*/e2e-web)
