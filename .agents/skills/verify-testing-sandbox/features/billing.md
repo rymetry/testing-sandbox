@@ -34,9 +34,11 @@
   await expect(browser).toHaveURL('/login');
   ```
 
-- **サインインする。** 誤ったパスワードでは `alert` が出てサインインされず、正しいパスワードで `/todos` へ移る。
+- **サインインする。** `/login` を直接開いてもトップバーから開いても同じ画面になり、誤ったパスワードでは `alert` が出てサインインされず、正しいパスワードで `/todos` へ移る。
 
   ```js
+  await app.open('/login');
+  await expect(screen.getByRole('heading', 'Sign in', { level: 1 })).toBeVisible();
   await app.open('/');
   await screen.getByRole('link', 'Sign in').click();
   await screen.getByLabel('Username').fill('alice');
@@ -97,4 +99,4 @@
 ## つまずきやすい点
 
 - `/login` ではトップバーの `link` "Sign in" とフォームの `button` "Sign in" が同時に出る。role で区別する。
-- サインアウトしてもプランは戻らない。Free から始めるには新しいセッション（次の drive）を使う。
+- サインアウトしてもプランは戻らない。Free から始めるには新しいセッション（次の drive）か、Home の "Reset session" を使う。
