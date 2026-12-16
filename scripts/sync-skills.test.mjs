@@ -1,0 +1,357 @@
+// .github/scripts/sync-skills.sh の同期・差分検知・境界ガードを検証するテスト。
+
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const SCRIPT_SOURCE = resolve(REPO_ROOT, '.github/scripts/sync-skills.sh');
+
+function makeWritableRecursive(targetPath) {
+  if (!existsSync(targetPath)) return;
+  const stat = lstatSync(targetPath);
+  if (stat.isSymbolicLink()) return;
+  if (stat.isDirectory()) {
+    chmodSync(targetPath, 0o700);
+    for (const entry of readdirSync(targetPath)) {
+      makeWritableRecursive(join(targetPath, entry));
+    }
+  } else {
+    chmodSync(targetPath, 0o600);
+  }
+}
+
+function writeFixtureFile(root, relPath, content) {
+  const absPath = join(root, relPath);
+  mkdirSync(dirname(absPath), { recursive: true });
+  writeFileSync(absPath, content, 'utf8');
+  return absPath;
+}
+
+function withFixture(fn) {
+  const root = mkdtempSync(join(tmpdir(), 'sync-skills-test-'));
+  try {
+    const scriptPath = join(root, '.github/scripts/sync-skills.sh');
+    mkdirSync(dirname(scriptPath), { recursive: true });
+    copyFileSync(SCRIPT_SOURCE, scriptPath);
+    chmodSync(scriptPath, 0o755);
+
+    writeFixtureFile(root, 'node_modules/e2e/LICENSE', 'Apache License 2.0\n');
+    writeFixtureFile(root, 'node_modules/e2e/NOTICE', 'e2e notice\n');
+    writeFixtureFile(root, 'node_modules/e2e/skills/e2e/SKILL.md', '# e2e skill\n');
+    writeFixtureFile(root, 'node_modules/e2e/skills/e2e/references/guide.md', '# guide\n');
+
+    const run = (args = [], options = {}) => {
+      const result = spawnSync('bash', [scriptPath, ...args], {
+        cwd: options.cwd ?? root,
+        encoding: 'utf8',
+      });
+      if (result.error) throw result.error;
+      return result;
+    };
+
+    return fn({ root, run });
+  } finally {
+    makeWritableRecursive(root);
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('syncs bundled skill, creates .claude/skills symlink when missing, and passes --check', () => {
+  withFixture(({ root, run }) => {
+    const nestedCwd = join(root, 'sub/dir');
+    mkdirSync(nestedCwd, { recursive: true });
+
+    const syncResult = run([], { cwd: nestedCwd });
+    assert.equal(syncResult.status, 0, syncResult.stderr);
+    assert.equal(syncResult.stderr, '');
+
+    assert.equal(readFileSync(join(root, '.agents/skills/e2e/SKILL.md'), 'utf8'), '# e2e skill\n');
+    assert.equal(readFileSync(join(root, '.agents/skills/e2e/references/guide.md'), 'utf8'), '# guide\n');
+    assert.equal(readFileSync(join(root, '.agents/skills/e2e/LICENSE'), 'utf8'), 'Apache License 2.0\n');
+    assert.equal(readFileSync(join(root, '.agents/skills/e2e/NOTICE'), 'utf8'), 'e2e notice\n');
+    assert.equal(readlinkSync(join(root, '.claude/skills/e2e')), '../../.agents/skills/e2e');
+
+    const checkResult = run(['--check'], { cwd: nestedCwd });
+    assert.equal(checkResult.status, 0, checkResult.stderr);
+    assert.equal(checkResult.stdout, '');
+    assert.equal(checkResult.stderr, '');
+  });
+});
+
+test('sync is idempotent on repeated runs even with read-only source and target files', () => {
+  withFixture(({ root, run }) => {
+    chmodSync(join(root, 'node_modules/e2e/LICENSE'), 0o444);
+    chmodSync(join(root, 'node_modules/e2e/NOTICE'), 0o444);
+    chmodSync(join(root, 'node_modules/e2e/skills/e2e/SKILL.md'), 0o444);
+    chmodSync(join(root, 'node_modules/e2e/skills/e2e/references'), 0o555);
+    chmodSync(join(root, 'node_modules/e2e/skills/e2e'), 0o555);
+
+    const first = run();
+    assert.equal(first.status, 0, first.stderr);
+
+    chmodSync(join(root, '.agents/skills/e2e/LICENSE'), 0o444);
+    chmodSync(join(root, '.agents/skills/e2e/NOTICE'), 0o444);
+    chmodSync(join(root, '.agents/skills/e2e/references'), 0o555);
+
+    const second = run();
+    assert.equal(second.status, 0, second.stderr);
+
+    const check = run(['--check']);
+    assert.equal(check.status, 0, check.stderr);
+  });
+});
+
+test('detects modified SKILL.md, LICENSE, NOTICE, and extra root files, then restores them on sync', () => {
+  for (const [label, mutate, verifyRestored] of [
+    [
+      'modified SKILL.md',
+      (root) => writeFixtureFile(root, '.agents/skills/e2e/SKILL.md', '# drifted\n'),
+      (root) => assert.equal(readFileSync(join(root, '.agents/skills/e2e/SKILL.md'), 'utf8'), '# e2e skill\n'),
+    ],
+    [
+      'modified LICENSE',
+      (root) => writeFixtureFile(root, '.agents/skills/e2e/LICENSE', 'Modified license\n'),
+      (root) => assert.equal(readFileSync(join(root, '.agents/skills/e2e/LICENSE'), 'utf8'), 'Apache License 2.0\n'),
+    ],
+    [
+      'modified NOTICE',
+      (root) => writeFixtureFile(root, '.agents/skills/e2e/NOTICE', 'Modified notice\n'),
+      (root) => assert.equal(readFileSync(join(root, '.agents/skills/e2e/NOTICE'), 'utf8'), 'e2e notice\n'),
+    ],
+    [
+      'extra file',
+      (root) => writeFixtureFile(root, '.agents/skills/e2e/extra.md', 'stale\n'),
+      (root) => assert.equal(existsSync(join(root, '.agents/skills/e2e/extra.md')), false),
+    ],
+  ]) {
+    withFixture(({ root, run }) => {
+      assert.equal(run().status, 0);
+      mutate(root);
+
+      const check = run(['--check']);
+      assert.equal(check.status, 1, `expected --check to fail for ${label}`);
+      assert.match(check.stderr, /一致しません/);
+
+      const resync = run();
+      assert.equal(resync.status, 0, resync.stderr);
+      verifyRestored(root);
+      assert.equal(run(['--check']).status, 0);
+    });
+  }
+});
+
+test('detects and removes nested LICENSE under a subdirectory', () => {
+  withFixture(({ root, run }) => {
+    assert.equal(run().status, 0);
+    writeFixtureFile(root, '.agents/skills/e2e/references/LICENSE', 'unexpected nested license\n');
+
+    const check = run(['--check']);
+    assert.equal(check.status, 1);
+    assert.match(check.stderr, /一致しません/);
+    assert.equal(existsSync(join(root, '.agents/skills/e2e/references/LICENSE')), true);
+
+    const resync = run();
+    assert.equal(resync.status, 0, resync.stderr);
+    assert.equal(existsSync(join(root, '.agents/skills/e2e/references/LICENSE')), false);
+    assert.equal(run(['--check']).status, 0);
+  });
+});
+
+test('detects and syncs nested NOTICE added upstream under a subdirectory', () => {
+  withFixture(({ root, run }) => {
+    assert.equal(run().status, 0);
+    writeFixtureFile(root, 'node_modules/e2e/skills/e2e/references/NOTICE', 'nested upstream notice\n');
+
+    const check = run(['--check']);
+    assert.equal(check.status, 1);
+    assert.match(check.stderr, /一致しません/);
+
+    const resync = run();
+    assert.equal(resync.status, 0, resync.stderr);
+    assert.equal(
+      readFileSync(join(root, '.agents/skills/e2e/references/NOTICE'), 'utf8'),
+      'nested upstream notice\n',
+    );
+    assert.equal(run(['--check']).status, 0);
+  });
+});
+
+test('rejects upstream LICENSE or NOTICE placed directly inside the bundled skill directory', () => {
+  for (const filename of ['LICENSE', 'NOTICE']) {
+    withFixture(({ root, run }) => {
+      assert.equal(run().status, 0);
+      writeFixtureFile(root, `node_modules/e2e/skills/e2e/${filename}`, 'bundled root collision\n');
+
+      const check = run(['--check']);
+      assert.equal(check.status, 1);
+      assert.match(check.stderr, new RegExp(`node_modules/e2e/skills/e2e/${filename}.*既に存在します`));
+
+      const resync = run();
+      assert.equal(resync.status, 1);
+      assert.match(resync.stderr, new RegExp(`node_modules/e2e/skills/e2e/${filename}.*既に存在します`));
+      assert.notEqual(
+        readFileSync(join(root, `.agents/skills/e2e/${filename}`), 'utf8'),
+        'bundled root collision\n',
+      );
+    });
+  }
+});
+
+test('rejects unlisted directories, hidden directories, regular files, and symlinks under skills/', () => {
+  for (const [label, addEntry, expectedPattern] of [
+    [
+      'unlisted skill directory',
+      (root) => writeFixtureFile(root, 'node_modules/e2e/skills/extra-skill/SKILL.md', '# extra\n'),
+      /一覧にないスキル extra-skill/,
+    ],
+    [
+      'unlisted skill directory sharing prefix with listed skill',
+      (root) => writeFixtureFile(root, 'node_modules/e2e/skills/e2e-extra/SKILL.md', '# extra\n'),
+      /一覧にないスキル e2e-extra/,
+    ],
+    [
+      'hidden skill directory',
+      (root) => writeFixtureFile(root, 'node_modules/e2e/skills/.secret-skill/SKILL.md', '# secret\n'),
+      /一覧にないスキル \.secret-skill/,
+    ],
+    [
+      'top-level file under skills/',
+      (root) => writeFixtureFile(root, 'node_modules/e2e/skills/SKILL.md', '# stray\n'),
+      /想定外のエントリ SKILL\.md/,
+    ],
+    [
+      'symlink under skills/',
+      (root) => {
+        writeFixtureFile(root, 'outside/SKILL.md', '# outside\n');
+        symlinkSync(join(root, 'outside'), join(root, 'node_modules/e2e/skills/linked-skill'));
+      },
+      /想定外のエントリ linked-skill/,
+    ],
+  ]) {
+    withFixture(({ root, run }) => {
+      assert.equal(run().status, 0);
+      addEntry(root);
+
+      const check = run(['--check']);
+      assert.equal(check.status, 1, `expected --check to fail for ${label}`);
+      assert.match(check.stderr, expectedPattern);
+
+      const resync = run();
+      assert.equal(resync.status, 1, `expected sync to fail for ${label}`);
+      assert.match(resync.stderr, expectedPattern);
+      assert.equal(existsSync(join(root, '.agents/skills/extra-skill')), false);
+      assert.equal(existsSync(join(root, '.agents/skills/e2e-extra')), false);
+      assert.equal(existsSync(join(root, '.agents/skills/.secret-skill')), false);
+    });
+  }
+});
+
+test('rejects invalid CLI arguments without writing files', () => {
+  for (const args of [['--check', '--unknown'], ['', '--check'], [''], ['--unknown']]) {
+    withFixture(({ root, run }) => {
+      const result = run(args);
+      assert.equal(result.status, 1, `expected failure for args ${JSON.stringify(args)}`);
+      assert.match(result.stderr, /引数は --check だけを受け付けます/);
+      assert.equal(existsSync(join(root, '.agents/skills/e2e')), false);
+      assert.equal(existsSync(join(root, '.claude/skills/e2e')), false);
+    });
+  }
+});
+
+test('rejects missing prerequisites or missing bundled e2e skill', () => {
+  for (const [relPath, expectedPattern] of [
+    ['node_modules/e2e/skills', /node_modules\/e2e\/skills がありません/],
+    ['node_modules/e2e/LICENSE', /node_modules\/e2e\/LICENSE がありません/],
+    ['node_modules/e2e/NOTICE', /node_modules\/e2e\/NOTICE がありません/],
+    ['node_modules/e2e/skills/e2e', /e2e がパッケージに同梱されていません/],
+  ]) {
+    withFixture(({ root, run }) => {
+      rmSync(join(root, relPath), { recursive: true, force: true });
+      for (const args of [[], ['--check']]) {
+        const result = run(args);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, expectedPattern);
+      }
+    });
+  }
+});
+
+test('validates .agents/skills/e2e directory and .claude/skills/e2e symlink integrity', () => {
+  withFixture(({ root, run }) => {
+    const missingCheck = run(['--check']);
+    assert.equal(missingCheck.status, 1);
+    assert.match(missingCheck.stderr, /\.agents\/skills\/e2e がありません/);
+    assert.equal(existsSync(join(root, '.agents/skills/e2e')), false);
+    assert.equal(existsSync(join(root, '.claude')), false);
+  });
+
+  withFixture(({ root, run }) => {
+    mkdirSync(join(root, '.agents/skills'), { recursive: true });
+    symlinkSync(join(root, 'node_modules/e2e/skills/e2e'), join(root, '.agents/skills/e2e'));
+
+    const check = run(['--check']);
+    assert.equal(check.status, 1);
+    assert.match(check.stderr, /\.agents\/skills\/e2e がありません/);
+
+    const sync = run();
+    assert.equal(sync.status, 1);
+    assert.match(sync.stderr, /\.agents\/skills\/e2e がディレクトリではありません/);
+  });
+
+  withFixture(({ root, run }) => {
+    writeFixtureFile(root, '.agents/skills/e2e', 'regular file instead of directory\n');
+
+    const check = run(['--check']);
+    assert.equal(check.status, 1);
+    assert.match(check.stderr, /\.agents\/skills\/e2e がありません/);
+
+    const sync = run();
+    assert.equal(sync.status, 1);
+    assert.match(sync.stderr, /\.agents\/skills\/e2e がディレクトリではありません/);
+  });
+
+  withFixture(({ root, run }) => {
+    assert.equal(run().status, 0);
+    rmSync(join(root, '.claude/skills/e2e'));
+
+    const checkMissingLink = run(['--check']);
+    assert.equal(checkMissingLink.status, 1);
+    assert.match(checkMissingLink.stderr, /シンボリックリンクではありません/);
+    assert.equal(existsSync(join(root, '.claude/skills/e2e')), false);
+
+    symlinkSync('../wrong-target', join(root, '.claude/skills/e2e'));
+    for (const args of [['--check'], []]) {
+      const result = run(args);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /シンボリックリンクではありません/);
+      assert.equal(readlinkSync(join(root, '.claude/skills/e2e')), '../wrong-target');
+    }
+
+    rmSync(join(root, '.claude/skills/e2e'));
+    mkdirSync(join(root, '.claude/skills/e2e'), { recursive: true });
+    for (const args of [['--check'], []]) {
+      const result = run(args);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /シンボリックリンクではありません/);
+      assert.equal(existsSync(join(root, '.claude/skills/e2e/e2e')), false);
+    }
+  });
+});
