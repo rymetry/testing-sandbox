@@ -1,11 +1,23 @@
 import { web } from '@e2e-dev/web';
 import { defineConfig } from 'e2e';
 import { email } from './tests/e2e/services/email';
+import { SEED_USERS } from './worker/seed';
+
+const alice = SEED_USERS.alice;
+if (!alice) {
+  throw new Error('SEED_USERS.alice is required for E2E credentials.');
+}
 
 // デプロイされるものと同じビルド済みの成果物を対象にする（npm run test:e2e が先に vite build する）。
 export default defineConfig({
   tests: 'tests/e2e/**/*.e2e.ts',
   services: { email },
+  credentials: {
+    alice: {
+      username: 'alice',
+      password: alice.password,
+    },
+  },
   targets: [
     {
       engine: web(),
