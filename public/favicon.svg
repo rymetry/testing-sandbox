@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <defs>
+    <linearGradient id="bg-light" x1="0" y1="0" x2="0" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5b52f0"/>
+      <stop offset="55%" stop-color="#4f46e5"/>
+      <stop offset="100%" stop-color="#4338ca"/>
+    </linearGradient>
+    <linearGradient id="bg-dark" x1="0" y1="0" x2="0" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6b6ef7"/>
+      <stop offset="55%" stop-color="#5856eb"/>
+      <stop offset="100%" stop-color="#4f46e5"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .bg { fill: url(#bg-light); }
+    .rim { stroke-opacity: 0.14; }
+    .frame { stroke-opacity: 0.38; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: url(#bg-dark); }
+      .rim { stroke-opacity: 0.18; }
+      .frame { stroke-opacity: 0.4; }
+    }
+  </style>
+  <rect class="bg" width="32" height="32" rx="7.5" fill="url(#bg-light)"/>
+  <rect class="rim" x="0.5" y="0.5" width="31" height="31" rx="7" stroke="#ffffff" stroke-opacity="0.14"/>
+  <rect class="frame" x="5" y="5" width="22" height="22" rx="4.5" stroke="#ffffff" stroke-width="2" stroke-opacity="0.38"/>
+  <path d="M10.4 16.3L14.1 20L21.6 12" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
