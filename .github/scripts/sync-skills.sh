@@ -100,19 +100,19 @@ validate_package() {
   done
 }
 
-# まだないディレクトリも含めて、リンクをたどった先の場所を返す。
-physical_path() {
-  local path="$1" rest=''
-  while [ ! -d "$path" ]; do
-    rest="/$(basename "$path")$rest"
-    path="$(dirname "$path")"
+# パスのうち、既にあるディレクトリまでを existing_dir に、まだない残りを missing_rest に入れる。
+split_existing() {
+  existing_dir="$1"
+  missing_rest=''
+  while [ ! -d "$existing_dir" ]; do
+    missing_rest="/$(basename "$existing_dir")$missing_rest"
+    existing_dir="$(dirname "$existing_dir")"
   done
-  echo "$(cd -P "$path" && pwd -P)$rest"
 }
 
 # リンクを置く場所が写しを置く場所と重なると、写したディレクトリの中にリンクができる。
 validate_layout() {
-  local dir copies links
+  local dir copies copies_rest links links_rest overlap=false
 
   for dir in .agents .agents/skills .claude .claude/skills; do
     if { [ -e "$dir" ] || [ -L "$dir" ]; } && [ ! -d "$dir" ]; then
@@ -120,11 +120,35 @@ validate_layout() {
     fi
   done
 
-  copies="$(physical_path .agents/skills)"
-  links="$(physical_path .claude/skills)"
-  case "$links/" in
-    "$copies/"*) fail "リンクを置く .claude/skills が、写しを置く .agents/skills と同じ場所か、その中にあります。" ;;
-  esac
+  split_existing .agents/skills
+  copies="$existing_dir"
+  copies_rest="$missing_rest"
+  split_existing .claude/skills
+  links_rest="$missing_rest"
+  links="$(cd -P "$existing_dir" && pwd -P)" || fail "$existing_dir を開けません。"
+
+  # 大文字と小文字を区別しないボリュームでは、同じ場所でも表記が違うことがある。既にあるディレクトリは実体で比べる。
+  if [ -n "$copies_rest" ]; then
+    # 写しを置く場所がまだなければ、その中に既にあるディレクトリもない。重なるのは、まだない部分が同じ道筋のときだけ。
+    if [ "$links" -ef "$copies" ]; then
+      case "$links_rest/" in
+        "$copies_rest/"*) overlap=true ;;
+      esac
+    fi
+  else
+    while :; do
+      if [ "$links" -ef "$copies" ]; then
+        overlap=true
+        break
+      fi
+      [ "$links" != / ] || break
+      links="$(dirname "$links")"
+    done
+  fi
+
+  if "$overlap"; then
+    fail "リンクを置く .claude/skills が、写しを置く .agents/skills と同じ場所か、その中にあります。"
+  fi
 }
 
 validate_destination() {

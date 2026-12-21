@@ -62,6 +62,30 @@ function listFiles(dir, prefix = '') {
     .sort();
 }
 
+// 大文字と小文字を区別しないボリュームでは、表記が違うパスが同じ実体を指す。
+const CASE_INSENSITIVE_TMPDIR = (() => {
+  const probe = mkdtempSync(join(tmpdir(), 'sync-skills-case-'));
+  try {
+    mkdirSync(join(probe, 'lower'));
+    return existsSync(join(probe, 'LOWER'));
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
+// リンクはたどらずに、パスごとの種類と中身を写し取る。
+function snapshot(dir, prefix = '') {
+  return readdirSync(dir, { withFileTypes: true })
+    .flatMap((entry) => {
+      const absPath = join(dir, entry.name);
+      const relPath = `${prefix}${entry.name}`;
+      if (entry.isSymbolicLink()) return [`${relPath} -> ${readlinkSync(absPath)}`];
+      if (entry.isDirectory()) return [`${relPath}/`, ...snapshot(absPath, `${relPath}/`)];
+      return [`${relPath}: ${readFileSync(absPath, 'utf8')}`];
+    })
+    .sort();
+}
+
 function withFixture(fn) {
   const root = mkdtempSync(join(tmpdir(), 'sync-skills-test-'));
   try {
@@ -101,6 +125,23 @@ function withFixture(fn) {
     makeWritableRecursive(root);
     rmSync(root, { recursive: true, force: true });
   }
+}
+
+// 同期も --check も、写しとリンクを置く場所に何も書かずに拒否することを確かめる。
+function assertLayoutRejected(label, arrange, expectedPattern) {
+  const destinations = (root) => snapshot(root).filter((line) => /^\.(agents|claude)\b/.test(line));
+  withFixture(({ root, run }) => {
+    arrange(root, run);
+    const before = destinations(root);
+    assert.notEqual(before.length, 0, label);
+
+    for (const args of [[], ['--check']]) {
+      const result = run(args);
+      assert.equal(result.status, 1, `expected ${JSON.stringify(args)} to fail for ${label}`);
+      assert.match(result.stderr, expectedPattern, label);
+      assert.deepEqual(destinations(root), before, label);
+    }
+  });
 }
 
 test('syncs bundled skills of every package with its own license files, creates .claude/skills symlinks when missing, and passes --check', () => {
@@ -519,8 +560,9 @@ test('leaves every copy untouched when a later skill cannot be synced', () => {
   }
 });
 
+const OVERLAPPING_LAYOUT = /\.claude\/skills が、写しを置く \.agents\/skills と同じ場所か、その中にあります/;
+
 test('rejects a layout whose links would land inside the copies, without writing files', () => {
-  const aliased = /\.claude\/skills が、写しを置く \.agents\/skills と同じ場所か、その中にあります/;
   const cases = [
     [
       '.claude/skills linking to .agents/skills',
@@ -529,7 +571,7 @@ test('rejects a layout whose links would land inside the copies, without writing
         mkdirSync(join(root, '.claude'));
         symlinkSync('../.agents/skills', join(root, '.claude/skills'));
       },
-      aliased,
+      OVERLAPPING_LAYOUT,
     ],
     [
       '.claude linking to .agents before any skill directory exists',
@@ -537,7 +579,7 @@ test('rejects a layout whose links would land inside the copies, without writing
         mkdirSync(join(root, '.agents'));
         symlinkSync('.agents', join(root, '.claude'));
       },
-      aliased,
+      OVERLAPPING_LAYOUT,
     ],
     [
       '.claude/skills linking into one copy',
@@ -546,7 +588,7 @@ test('rejects a layout whose links would land inside the copies, without writing
         mkdirSync(join(root, '.claude'));
         symlinkSync('../.agents/skills/e2e', join(root, '.claude/skills'));
       },
-      aliased,
+      OVERLAPPING_LAYOUT,
     ],
     [
       '.claude/skills being a regular file',
@@ -561,38 +603,39 @@ test('rejects a layout whose links would land inside the copies, without writing
         rmSync(join(root, '.claude/skills'), { recursive: true });
         symlinkSync('../.agents/skills', join(root, '.claude/skills'));
       },
-      aliased,
+      OVERLAPPING_LAYOUT,
+    ],
+    [
+      '.claude/skills that cannot be entered',
+      (root) => {
+        writeFixtureFile(root, '.agents/skills/e2e/SKILL.md', '# stale e2e\n');
+        mkdirSync(join(root, '.claude/skills'), { recursive: true });
+        chmodSync(join(root, '.claude/skills'), 0o600);
+      },
+      /\.claude\/skills を開けません/,
     ],
   ];
 
-  // リンクはたどらずに、パスごとの種類と中身を写し取る。
-  const snapshot = (dir, prefix = '') =>
-    readdirSync(dir, { withFileTypes: true })
-      .flatMap((entry) => {
-        const absPath = join(dir, entry.name);
-        const relPath = `${prefix}${entry.name}`;
-        if (entry.isSymbolicLink()) return [`${relPath} -> ${readlinkSync(absPath)}`];
-        if (entry.isDirectory()) return [`${relPath}/`, ...snapshot(absPath, `${relPath}/`)];
-        return [`${relPath}: ${readFileSync(absPath, 'utf8')}`];
-      })
-      .sort();
-  const destinations = (root) => snapshot(root).filter((line) => /^\.(agents|claude)\b/.test(line));
-
   for (const [label, arrange, expectedPattern] of cases) {
-    withFixture(({ root, run }) => {
-      arrange(root, run);
-      const before = destinations(root);
-      assert.notEqual(before.length, 0, label);
-
-      for (const args of [[], ['--check']]) {
-        const result = run(args);
-        assert.equal(result.status, 1, `expected ${JSON.stringify(args)} to fail for ${label}`);
-        assert.match(result.stderr, expectedPattern, label);
-        assert.deepEqual(destinations(root), before, label);
-      }
-    });
+    assertLayoutRejected(label, arrange, expectedPattern);
   }
 });
+
+test(
+  'rejects links landing inside a copy through a path that differs only in letter case',
+  { skip: !CASE_INSENSITIVE_TMPDIR && 'paths differing in letter case are different directories on this volume' },
+  () => {
+    assertLayoutRejected(
+      '.claude/skills linking into one copy through another spelling',
+      (root) => {
+        mkdirSync(join(root, '.agents/skills/mutator'), { recursive: true });
+        mkdirSync(join(root, '.claude'));
+        symlinkSync('../.agents/Skills/mutator', join(root, '.claude/skills'));
+      },
+      OVERLAPPING_LAYOUT,
+    );
+  },
+);
 
 test('detects a copied directory replaced by a symlink to the bundled one, then restores it on sync', () => {
   withFixture(({ root, run }) => {
