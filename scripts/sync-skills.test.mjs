@@ -13,7 +13,9 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -372,6 +374,7 @@ test('rejects missing prerequisites or missing bundled skills of any package', (
     ['node_modules/@mizchi/mutator/skills', /node_modules\/@mizchi\/mutator\/skills がありません/],
     ['node_modules/@mizchi/mutator/LICENSE', /node_modules\/@mizchi\/mutator\/LICENSE がありません/],
     ['node_modules/@mizchi/mutator/skills/mutator', /mutator が node_modules\/@mizchi\/mutator に同梱されていません/],
+    ['node_modules/e2e/skills/e2e/SKILL.md', /node_modules\/e2e\/skills\/e2e\/SKILL\.md がありません/],
     [
       'node_modules/@mizchi/mutator/skills/mutation-test-loop',
       /mutation-test-loop が node_modules\/@mizchi\/mutator に同梱されていません/,
@@ -405,6 +408,11 @@ test('writes no skill of any package when a later package is invalid', () => {
       'unlisted skill',
       (root) => writeFixtureFile(root, `${laterPackage}/skills/extra-skill/SKILL.md`, '# extra\n'),
       /一覧にないスキル extra-skill/,
+    ],
+    [
+      'bundled skill without SKILL.md',
+      (root) => rmSync(join(root, laterPackage, 'skills/mutation-test-loop/SKILL.md')),
+      /mutation-test-loop\/SKILL\.md がありません/,
     ],
     [
       'listed skill no longer bundled',
@@ -509,6 +517,49 @@ test('leaves every copy untouched when a later skill cannot be synced', () => {
       assert.equal(readFileSync(join(root, '.agents/skills/mutator/SKILL.md'), 'utf8'), '# stale mutator\n', label);
     });
   }
+});
+
+test('detects a copied directory replaced by a symlink to the bundled one, then restores it on sync', () => {
+  withFixture(({ root, run }) => {
+    assert.equal(run().status, 0);
+    const copiedDir = join(root, '.agents/skills/e2e/references');
+    rmSync(copiedDir, { recursive: true });
+    symlinkSync(join(root, 'node_modules/e2e/skills/e2e/references'), copiedDir);
+
+    const check = run(['--check']);
+    assert.equal(check.status, 1);
+    assert.match(check.stderr, /一致しません/);
+
+    const resync = run();
+    assert.equal(resync.status, 0, resync.stderr);
+    assert.equal(lstatSync(copiedDir).isDirectory(), true);
+    assert.equal(readFileSync(join(copiedDir, 'guide.md'), 'utf8'), '# guide\n');
+    assert.equal(run(['--check']).status, 0);
+  });
+});
+
+test('restores a copied file whose content differs while its size and modification time match', () => {
+  withFixture(({ root, run }) => {
+    const bundledFile = join(root, 'node_modules/e2e/skills/e2e/SKILL.md');
+    const copiedFile = join(root, '.agents/skills/e2e/SKILL.md');
+    const modifiedAt = new Date('2026-01-01T00:00:00Z');
+    utimesSync(bundledFile, modifiedAt, modifiedAt);
+    assert.equal(run().status, 0);
+
+    writeFileSync(copiedFile, '# E2E SKILL\n', 'utf8');
+    utimesSync(copiedFile, modifiedAt, modifiedAt);
+    assert.equal(statSync(copiedFile).size, statSync(bundledFile).size);
+    assert.equal(statSync(copiedFile).mtimeMs, statSync(bundledFile).mtimeMs);
+
+    const check = run(['--check']);
+    assert.equal(check.status, 1);
+    assert.match(check.stderr, /一致しません/);
+
+    const resync = run();
+    assert.equal(resync.status, 0, resync.stderr);
+    assert.equal(readFileSync(copiedFile, 'utf8'), '# e2e skill\n');
+    assert.equal(run(['--check']).status, 0);
+  });
 });
 
 test('validates .agents/skills/e2e directory and .claude/skills/e2e symlink integrity', () => {

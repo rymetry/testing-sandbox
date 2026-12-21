@@ -87,6 +87,10 @@ validate_package() {
     if [ ! -d "$bundled" ] || [ -L "$bundled" ]; then
       fail "$skill が $package に同梱されていません。名前の変更か削除を確認し、写しとこの一覧を直してください。"
     fi
+    # SKILL.md のないディレクトリを写すと、写しからスキルの本体が消える。
+    if [ ! -f "$bundled/SKILL.md" ] || [ -L "$bundled/SKILL.md" ]; then
+      fail "$bundled/SKILL.md がありません。パッケージ構成の変化を確認してください。"
+    fi
     # パッケージ直下のライセンス表記をスキル直下へ重ねるため、同名ファイルが同梱側に増えたら上書きせず止める。
     for notice in $notices; do
       if [ -e "$bundled/$notice" ] || [ -L "$bundled/$notice" ]; then
@@ -147,13 +151,15 @@ apply_package() {
     stage="$stage_root/$skill"
 
     if "$check_only"; then
-      if ! diff -ru "$stage" "$copy"; then
+      # リンクをたどらずに比べる。たどると、同梱元を指すリンクに置き換わった写しも一致と判定する。
+      if ! diff -ru --no-dereference "$stage" "$copy"; then
         fail "$copy がパッケージ同梱スキルと一致しません。bash .github/scripts/sync-skills.sh を実行してください。"
       fi
     else
       mkdir -p "$copy"
       chmod -R u+w "$copy"
-      rsync -a --delete "$stage/" "$copy/"
+      # サイズと更新時刻が同じで中身だけ違う写しも直すため、中身で比べる。
+      rsync -ac --delete "$stage/" "$copy/"
       mkdir -p "$(dirname "$link")"
       [ -L "$link" ] || ln -s "../../.agents/skills/$skill" "$link"
     fi
