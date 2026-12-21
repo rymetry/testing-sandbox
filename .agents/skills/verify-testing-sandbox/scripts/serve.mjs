@@ -9,7 +9,7 @@ import { text } from 'node:stream/consumers';
 
 const [root, runDir] = process.argv.slice(2);
 
-// .wrangler/state を開発サーバーや別の検証と共有すると、起動時に SQLITE_BUSY で workerd が落ちる。
+// .cloudflare/state を開発サーバーや別の検証と共有すると、起動時に SQLITE_BUSY で workerd が落ちる。
 // vite.config.ts は保存先を外から受け取らないので、読み込まれる plugin の側で保存先だけを差し替える。
 const PLUGIN = import.meta.resolve('@cloudflare/vite-plugin');
 const WRAPPER = 'verify:cloudflare-plugin';
@@ -36,7 +36,7 @@ const mail = createHttpServer(async (request, response) => {
 });
 await new Promise((resolve) => mail.listen(0, '127.0.0.1', resolve));
 
-// EMAIL_API_URL を明示すると vite.config.ts は .dev.vars を読まない。手元の設定にある実在の宛先へ送らないためにも必ず渡す。
+// EMAIL_API_URL を明示すると、vite.config.ts は .dev.vars の値を Worker に渡さない。手元の設定にある実在の宛先へ送らないためにも必ず渡す。
 process.env.EMAIL_API_URL = `http://127.0.0.1:${mail.address().port}/send`;
 process.env.DISABLE_WORKER_INSPECTOR = '1';
 

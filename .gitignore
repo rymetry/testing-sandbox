@@ -5,7 +5,8 @@ coverage/
 .e2e/
 .verify/
 .wrangler/
-.dev.vars
+.cloudflare/
+.dev.vars*
 .DS_Store
 *.log
 
