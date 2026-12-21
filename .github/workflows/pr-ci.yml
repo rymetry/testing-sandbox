@@ -28,7 +28,6 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - name: Check Worker deployment bundle (dry run)
-        # cf の CLI は匿名の利用状況を既定で外部へ送るので止める。
         env:
           CF_SEND_TELEMETRY: 'false'
         run: ./node_modules/.bin/cf deploy --prebuilt --dry-run

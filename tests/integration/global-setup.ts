@@ -21,7 +21,7 @@ export async function startIsolatedWorkerServer(options: {
   cacheDir: string;
   vars?: Record<string, string>;
 }): Promise<{ baseUrl: string; close: () => Promise<void> }> {
-  // 一時 root で起動し、手元の .env・.dev.vars から切り離す。Worker の設定だけは実物の cloudflare.config.ts を読ませる。
+  // 一時 root で起動し、手元の .env・.dev.vars から切り離す。
   const root = mkdtempSync(join(tmpdir(), 'testing-sandbox-worker-'));
   const cleanup = () => rmSync(root, { recursive: true, force: true });
   try {

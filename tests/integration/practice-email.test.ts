@@ -501,7 +501,7 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
           'utf8',
         );
         const sharedDevVarsPath = join(previewRoot, '.dev.vars');
-        const originalSharedDevVars = "EMAIL_API_URL='http://127.0.0.1:1/original'\nLOCAL_ONLY='keep'\n";
+        const originalSharedDevVars = `EMAIL_API_URL='http://127.0.0.1:${mailB.port}/original'\nLOCAL_ONLY='keep'\n`;
         writeFileSync(sharedDevVarsPath, originalSharedDevVars, 'utf8');
 
         const previewA = await startPreviewProcess(previewRoot, {
@@ -619,7 +619,6 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
           EMAIL_API_URL: undefined,
         });
         try {
-          expect(listPreviewTempDirs()).toEqual([]);
           await expectJson(
             await fetch(new URL('/api/todos', previewDefault.url), {
               headers: { 'X-Session-Id': 'persist-session' },
@@ -627,14 +626,20 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
             200,
             [{ id: 1, title: 'Keep across preview restart' }],
           );
-          await expectJson(await fetch(new URL('/api/env-keys', previewDefault.url)), 200, [
-            'ASSETS',
-            'SESSIONS',
-            'STAGE',
-          ]);
+          await expectJson(
+            await fetch(new URL('/api/practice/email/send', previewDefault.url), {
+              method: 'POST',
+              body: 'for-original',
+            }),
+            200,
+            { sent: true },
+          );
+          expect(mailA.received).toEqual(['for-a']);
+          expect(mailB.received).toEqual(['for-b', 'for-b-after-a-closed', 'for-original']);
         } finally {
           await previewDefault.close();
         }
+        expect(listPreviewTempDirs()).toEqual([]);
       } finally {
         await mailA.close();
         await mailB.close();
