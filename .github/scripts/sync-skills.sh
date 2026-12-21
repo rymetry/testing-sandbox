@@ -30,6 +30,19 @@ is_listed_skill() {
   return 1
 }
 
+# 未定義の変数を読むなどして bash 自身が中断すると、bash 3.2 は EXIT trap の最後のコマンドの終了コードで終わる。
+# 最後まで進んだときだけ成功で終わらせる。
+completed=false
+stage_root=''
+cleanup() {
+  if [ -n "$stage_root" ] && [ -d "$stage_root" ]; then
+    chmod -R u+w "$stage_root" 2>/dev/null || true
+    rm -rf "$stage_root"
+  fi
+  "$completed" || exit 1
+}
+trap cleanup EXIT
+
 if [ "$#" -eq 0 ]; then
   check_only=false
 elif [ "$#" -eq 1 ] && [ "$1" = "--check" ]; then
@@ -67,7 +80,7 @@ validate_package() {
   for skill in $skills_to_sync; do
     # 写し先は名前ごとに 1 つなので、同じ名前を 2 度写すと後のものが前の写しに混ざる。
     case " $skills_seen " in
-      *" $skill "*) fail "スキル $skill を写す設定が重複しています（$package）。このスクリプトの一覧を直してください。" ;;
+      *" $skill "*) fail "スキル $skill を写す設定が重複しています（${package}）。このスクリプトの一覧を直してください。" ;;
     esac
     skills_seen="$skills_seen $skill"
     bundled="$package/skills/$skill"
@@ -83,58 +96,75 @@ validate_package() {
   done
 }
 
-stage_root="$(mktemp -d)"
-cleanup() {
-  if [ -d "$stage_root" ]; then
-    chmod -R u+w "$stage_root" 2>/dev/null || true
-    rm -rf "$stage_root"
-  fi
-}
-trap cleanup EXIT
-
-sync_package() {
-  local package="$1" notices="$2" skills_to_sync="$3"
-  local skill notice bundled copy link link_target stage
+validate_destination() {
+  local skills_to_sync="$3"
+  local skill copy link link_target
 
   for skill in $skills_to_sync; do
-    bundled="$package/skills/$skill"
     copy=".agents/skills/$skill"
     link=".claude/skills/$skill"
     link_target="../../.agents/skills/$skill"
-    stage="$stage_root/$skill"
-
-    mkdir -p "$stage"
-    rsync -a "$bundled/" "$stage/"
-    chmod -R u+w "$stage"
-    for notice in $notices; do
-      install -m 644 "$package/$notice" "$stage/$notice"
-    done
 
     if "$check_only"; then
       if [ ! -d "$copy" ] || [ -L "$copy" ]; then
         fail "$copy がありません。bash .github/scripts/sync-skills.sh を実行してください。"
       fi
-      if ! diff -ru "$stage" "$copy"; then
-        fail "$copy がパッケージ同梱スキルと一致しません。bash .github/scripts/sync-skills.sh を実行してください。"
-      fi
-    else
-      if [ -L "$copy" ] || { [ -e "$copy" ] && [ ! -d "$copy" ]; }; then
-        fail "$copy がディレクトリではありません。"
-      fi
-      mkdir -p "$copy"
-      chmod -R u+w "$copy"
-      rsync -a --delete "$stage/" "$copy/"
-      mkdir -p "$(dirname "$link")"
-      # 何もないときだけリンクを作る。ディレクトリがある場所に作ると、その中にリンクができる。
-      [ -e "$link" ] || [ -L "$link" ] || ln -s "$link_target" "$link"
+    elif [ -L "$copy" ] || { [ -e "$copy" ] && [ ! -d "$copy" ]; }; then
+      fail "$copy がディレクトリではありません。"
     fi
 
-    if [ "$(readlink "$link" 2>/dev/null || true)" != "$link_target" ]; then
-      fail "$link が $link_target へのシンボリックリンクではありません。"
+    # 写すときは、何もない場所にだけリンクを作る。ディレクトリがある場所に作ると、その中にリンクができる。
+    if "$check_only" || [ -e "$link" ] || [ -L "$link" ]; then
+      if [ "$(readlink "$link" 2>/dev/null || true)" != "$link_target" ]; then
+        fail "$link が $link_target へのシンボリックリンクではありません。"
+      fi
     fi
   done
 }
 
-# パッケージ側の不備は、どのパッケージのスキルを写すよりも前にすべて確かめる。
+stage_package() {
+  local package="$1" notices="$2" skills_to_sync="$3"
+  local skill notice stage
+
+  for skill in $skills_to_sync; do
+    stage="$stage_root/$skill"
+    mkdir "$stage"
+    rsync -a "$package/skills/$skill/" "$stage/"
+    chmod -R u+w "$stage"
+    for notice in $notices; do
+      install -m 644 "$package/$notice" "$stage/$notice"
+    done
+  done
+}
+
+apply_package() {
+  local skills_to_sync="$3"
+  local skill copy link stage
+
+  for skill in $skills_to_sync; do
+    copy=".agents/skills/$skill"
+    link=".claude/skills/$skill"
+    stage="$stage_root/$skill"
+
+    if "$check_only"; then
+      if ! diff -ru "$stage" "$copy"; then
+        fail "$copy がパッケージ同梱スキルと一致しません。bash .github/scripts/sync-skills.sh を実行してください。"
+      fi
+    else
+      mkdir -p "$copy"
+      chmod -R u+w "$copy"
+      rsync -a --delete "$stage/" "$copy/"
+      mkdir -p "$(dirname "$link")"
+      [ -L "$link" ] || ln -s "../../.agents/skills/$skill" "$link"
+    fi
+  done
+}
+
+# パッケージと写し先の不備をすべて確かめ、全スキルの写す内容を用意してから、写し始める。
 each_package validate_package
-each_package sync_package
+each_package validate_destination
+stage_root="$(mktemp -d)"
+each_package stage_package
+each_package apply_package
+
+completed=true

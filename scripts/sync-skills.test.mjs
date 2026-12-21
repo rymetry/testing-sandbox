@@ -24,6 +24,13 @@ import { fileURLToPath } from 'node:url';
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT_SOURCE = resolve(REPO_ROOT, '.github/scripts/sync-skills.sh');
 
+// bash 3.2 は UTF-8 ロケールだと、変数名の直後に続く全角文字を変数名の一部として読む。
+// メッセージの組み立てがそれで壊れないことも確かめるため、スクリプトは UTF-8 ロケールで実行する。
+const UTF8_LOCALE = spawnSync('locale', ['-a'], { encoding: 'utf8' })
+  .stdout.split('\n')
+  .find((name) => /^(C|en_US)\.(UTF-8|utf8)$/.test(name));
+assert.ok(UTF8_LOCALE, 'expected a UTF-8 locale to run the script under');
+
 function makeWritableRecursive(targetPath) {
   if (!existsSync(targetPath)) return;
   const stat = lstatSync(targetPath);
@@ -74,12 +81,20 @@ function withFixture(fn) {
       const result = spawnSync('bash', [scriptPath, ...args], {
         cwd: options.cwd ?? root,
         encoding: 'utf8',
+        env: { ...process.env, LC_ALL: UTF8_LOCALE },
       });
       if (result.error) throw result.error;
       return result;
     };
 
-    return fn({ root, run });
+    // スクリプト内の一覧や処理を書き換えた状況を作る。書式が変わって置換できなくなったら、テストを失敗させる。
+    const rewriteScript = (from, to) => {
+      const script = readFileSync(scriptPath, 'utf8');
+      assert.equal(script.split(from).length, 2, `expected exactly one ${JSON.stringify(from)} in the script`);
+      writeFileSync(scriptPath, script.replace(from, to), 'utf8');
+    };
+
+    return fn({ root, run, rewriteScript });
   } finally {
     makeWritableRecursive(root);
     rmSync(root, { recursive: true, force: true });
@@ -410,22 +425,90 @@ test('writes no skill of any package when a later package is invalid', () => {
 });
 
 test('rejects a skill name listed for more than one package without writing files', () => {
-  withFixture(({ root, run }) => {
-    const scriptPath = join(root, '.github/scripts/sync-skills.sh');
-    const script = readFileSync(scriptPath, 'utf8');
-    const scriptListingSkillTwice = script.replace("'mutator mutation-test-loop'", "'mutator mutation-test-loop e2e'");
-    assert.notEqual(scriptListingSkillTwice, script);
-    writeFileSync(scriptPath, scriptListingSkillTwice, 'utf8');
-    writeFixtureFile(root, 'node_modules/@mizchi/mutator/skills/e2e/SKILL.md', '# e2e skill of another package\n');
+  for (const laterPackageSkills of ["'mutator mutation-test-loop e2e'", "'e2e mutator mutation-test-loop'"]) {
+    withFixture(({ root, run, rewriteScript }) => {
+      rewriteScript("'mutator mutation-test-loop'", laterPackageSkills);
+      writeFixtureFile(root, 'node_modules/@mizchi/mutator/skills/e2e/SKILL.md', '# e2e skill of another package\n');
+
+      for (const args of [[], ['--check']]) {
+        const result = run(args);
+        assert.equal(result.status, 1, `expected failure for ${laterPackageSkills}`);
+        assert.match(result.stderr, /スキル e2e を写す設定が重複しています（node_modules\/@mizchi\/mutator）/);
+        assert.equal(existsSync(join(root, '.agents')), false);
+        assert.equal(existsSync(join(root, '.claude')), false);
+      }
+    });
+  }
+});
+
+test('syncs skills whose names only partly match each other', () => {
+  withFixture(({ root, run, rewriteScript }) => {
+    rewriteScript("'LICENSE NOTICE' 'e2e' ''", "'LICENSE NOTICE' 'x-e2e e2e-extra e2e' ''");
+    writeFixtureFile(root, 'node_modules/e2e/skills/x-e2e/SKILL.md', '# x-e2e skill\n');
+    writeFixtureFile(root, 'node_modules/e2e/skills/e2e-extra/SKILL.md', '# e2e-extra skill\n');
+
+    const sync = run();
+    assert.equal(sync.status, 0, sync.stderr);
+    assert.equal(readFileSync(join(root, '.agents/skills/x-e2e/SKILL.md'), 'utf8'), '# x-e2e skill\n');
+    assert.equal(readFileSync(join(root, '.agents/skills/e2e-extra/SKILL.md'), 'utf8'), '# e2e-extra skill\n');
+    assert.equal(readFileSync(join(root, '.agents/skills/e2e/SKILL.md'), 'utf8'), '# e2e skill\n');
+    assert.equal(run(['--check']).status, 0);
+  });
+});
+
+test('fails without writing files when bash aborts the script', () => {
+  withFixture(({ root, run, rewriteScript }) => {
+    rewriteScript('each_package validate_package\n', ': "$unset_variable"\neach_package validate_package\n');
 
     for (const args of [[], ['--check']]) {
       const result = run(args);
-      assert.equal(result.status, 1);
-      assert.match(result.stderr, /スキル e2e を写す設定が重複しています/);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /unset_variable/);
       assert.equal(existsSync(join(root, '.agents')), false);
       assert.equal(existsSync(join(root, '.claude')), false);
     }
   });
+});
+
+test('leaves every copy untouched when a later skill cannot be synced', () => {
+  const laterCopy = '.agents/skills/mutation-test-loop';
+  const laterLink = '.claude/skills/mutation-test-loop';
+  for (const [label, breakLaterSkill, expectedPattern] of [
+    [
+      'copy path occupied by a regular file',
+      (root) => {
+        rmSync(join(root, laterCopy), { recursive: true });
+        writeFixtureFile(root, laterCopy, 'regular file instead of directory\n');
+      },
+      /\.agents\/skills\/mutation-test-loop がディレクトリではありません/,
+    ],
+    [
+      'link pointing elsewhere',
+      (root) => {
+        rmSync(join(root, laterLink));
+        symlinkSync('../wrong-target', join(root, laterLink));
+      },
+      /\.claude\/skills\/mutation-test-loop が .* へのシンボリックリンクではありません/,
+    ],
+    [
+      'unreadable bundled file',
+      (root) => chmodSync(join(root, 'node_modules/@mizchi/mutator/skills/mutation-test-loop/SKILL.md'), 0o000),
+      /Permission denied/,
+    ],
+  ]) {
+    withFixture(({ root, run }) => {
+      assert.equal(run().status, 0);
+      writeFixtureFile(root, '.agents/skills/e2e/SKILL.md', '# stale e2e\n');
+      writeFixtureFile(root, '.agents/skills/mutator/SKILL.md', '# stale mutator\n');
+      breakLaterSkill(root);
+
+      const sync = run();
+      assert.notEqual(sync.status, 0, `expected sync to fail for ${label}`);
+      assert.match(sync.stderr, expectedPattern);
+      assert.equal(readFileSync(join(root, '.agents/skills/e2e/SKILL.md'), 'utf8'), '# stale e2e\n', label);
+      assert.equal(readFileSync(join(root, '.agents/skills/mutator/SKILL.md'), 'utf8'), '# stale mutator\n', label);
+    });
+  }
 });
 
 test('validates .agents/skills/e2e directory and .claude/skills/e2e symlink integrity', () => {
