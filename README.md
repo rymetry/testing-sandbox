@@ -31,6 +31,7 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | `npm run test:coverage` | Unit をカバレッジ付き（`coverage/`）、続けて Integration を実行 |
 | `npm run test:e2e` | ビルド成果物を空きポート（`127.0.0.1`）で配信し、`tests/e2e/` を Chromium で実行（初回は `npx e2e-web install chromium` が必要。結果は `.e2e/`） |
 | `npm run test:e2e:run` | ビルド済みの `dist/` に対してテレメトリ抑止付きで `e2e run` を実行（単体テスト・デバッグ用。引数は `--` の後ろに渡す） |
+| `npx mutator --since origin/main` | `main` との差分（変えたコードと、変えた Unit テストのファイルが届くコード）に変異を入れ、Unit（`tests/unit/`）が検出するかを確認（結果は標準出力。キャッシュは `.mutator/`） |
 | `npm run deploy` | ビルドして Cloudflare Workers にデプロイ（初回のみ `npx wrangler login` が必要。詳細は [docs/operations.md](docs/operations.md)） |
 
 ## テストスイートから使う
@@ -81,7 +82,7 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 - コマンド実行前の hook はどのエージェントでも `jq` が必要です。`jq` がない環境では `git push` を含むコマンドの実行が停止します。
 - Antigravity に配線しているのはコマンド実行前の検査のみで、コンフリクトマーカーの検出（`stop-verify.sh`）は Claude Code と Codex で動きます。
 - スキルを足すときは `.agents/skills/<名前>/SKILL.md` を作り、`.claude/skills/<名前>` に `../../.agents/skills/<名前>` への相対シンボリックリンクを張ります。
-- パッケージ同梱の `e2e` スキルは `bash .github/scripts/sync-skills.sh` で `.agents/skills/e2e/` と `.claude/skills/e2e` に写し、`bash .github/scripts/sync-skills.sh --check` で差分がないことを確かめます。
+- パッケージ同梱のスキル（`e2e` の `e2e`、`@mizchi/mutator` の `mutator`・`mutation-test-loop`）は `bash .github/scripts/sync-skills.sh` で `.agents/skills/<名前>/` と `.claude/skills/<名前>` に写し、`bash .github/scripts/sync-skills.sh --check` で差分がないことを確かめます。
 
 ## ライセンス
 
