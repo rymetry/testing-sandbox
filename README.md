@@ -78,8 +78,10 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | **Codex** | `AGENTS.md` を直接読む | `.agents/skills/` を直接読む | `.codex/hooks.json` |
 | **Antigravity** | `AGENTS.md` を直接読む | `.agents/skills/` を直接読む | `.agents/hooks.json` |
 
-- コマンド実行前の hook はどのエージェントでも `jq` が必要です。`jq` がない環境では `git push` を含むコマンドの実行が停止します。
-- Antigravity に配線しているのはコマンド実行前の検査のみで、コンフリクトマーカーの検出（`stop-verify.sh`）は Claude Code と Codex で動きます。
+- コマンド実行前の hook はどのエージェントでも `jq` が必要です。導入前も所定の項目からコマンドを読み取れれば `brew install jq` などを実行できます。`git push` を含む場合、コマンドの項目が重複する場合、コマンドに Unicode エスケープがある場合は、`jq` を導入するまで実行を止めます。
+- コマンド実行前の hook は、`main` への force push と `main` の削除、`E2E_TELEMETRY_DISABLED=1` のない `e2e` CLI の直接実行を止めます。push の宛先は、ブランチ名だけを指定した場合や宛先を省略した場合も、`push.default`・`remote.<name>.push`・`remote.<name>.mirror` から確認します。ブランチ切り替え後の宛先が確定できない場合は、切り替えと push を別々に実行してください。エイリアス、変数展開、`cd` や `git -C` による移動先までは追わないため、GitHub のブランチ保護も使います。
+- Antigravity に配線しているのはコマンド実行前の検査のみです。実行場所には `toolCall.args.Cwd` を使い、指定がなければ `cwd` を使います。
+- Claude Code と Codex は終了時に `stop-verify.sh` で、リポジトリ全体の作業ツリー（未追跡ファイルを含む）とステージにコンフリクトマーカーが残っていないかを検査します。`=======` だけの行は Markdown の見出し下線にもなるため数えません。マーカーが残っている場合と検査に失敗した場合を区別して伝え、再度の終了時は止めずに警告を表示します。
 - スキルを足すときは `.agents/skills/<名前>/SKILL.md` を作り、`.claude/skills/<名前>` に `../../.agents/skills/<名前>` への相対シンボリックリンクを張ります。
 - パッケージ同梱の `e2e` スキルは `bash .github/scripts/sync-skills.sh` で `.agents/skills/e2e/` と `.claude/skills/e2e` に写し、`bash .github/scripts/sync-skills.sh --check` で差分がないことを確かめます。
 
