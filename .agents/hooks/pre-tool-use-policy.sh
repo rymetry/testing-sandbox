@@ -2,10 +2,10 @@
 set -uo pipefail
 
 output=exit-code
-command_path=tool_input.command
+command_filter='[.tool_input.command // empty] | flatten | join(" ")'
 if [ "${1:-}" = --json-decision ]; then
   output=json
-  command_path=toolCall.args.CommandLine
+  command_filter='.toolCall.args.CommandLine'
 fi
 
 # Antigravity の "allow" は後続の hook と既定のポリシーへの委譲で、自動承認（"auto_approve"）ではない。
@@ -26,9 +26,7 @@ deny() {
 # jq を入れるコマンドまで止めないよう、jq がない、または動かないときは判定しない。
 jq -n 1 >/dev/null 2>&1 || allow
 
-command_line="$(jq -er --arg path "$command_path" '
-  [getpath($path / ".") // empty] | flatten | join(" ") | select(length > 0) | gsub("\\\\\n"; " ")
-' 2>/dev/null)" ||
+command_line="$(jq -er "$command_filter"' | select(length > 0) | gsub("\\\\\n"; " ")' 2>/dev/null)" ||
   deny 'Blocked: hook が実行するコマンドを入力から取り出せませんでした。'
 
 is_truthy_opt_out() {

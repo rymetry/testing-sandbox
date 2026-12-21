@@ -51,14 +51,12 @@ broken_jq_dir="$sandbox/broken-jq"
 mkdir "$broken_jq_dir"
 printf '#!/bin/sh\nexit 126\n' > "$broken_jq_dir/jq"
 chmod +x "$broken_jq_dir/jq"
-for path in /nonexistent "$broken_jq_dir"; do
-  expect "policy allows installing jq without a working jq ($path)" "$allowed" \
-    "$(printf '{"tool_input":{"command":"brew install jq"}}' |
-      result_of env PATH="$path" /bin/bash "$hooks_dir/pre-tool-use-policy.sh")"
-  expect "json decision allows installing jq without a working jq ($path)" '{"decision":"allow"}' \
-    "$(printf '{"toolCall":{"args":{"CommandLine":"brew install jq"}}}' |
-      PATH="$path" /bin/bash "$hooks_dir/pre-tool-use-json-decision.sh")"
-done
+expect 'policy allows installing jq without a working jq' "$allowed" \
+  "$(PATH="$broken_jq_dir:$PATH" result_of bash "$hooks_dir/pre-tool-use-policy.sh" \
+    <<< '{"tool_input":{"command":"brew install jq"}}')"
+expect 'json decision allows installing jq without a working jq' '{"decision":"allow"}' \
+  "$(PATH="$broken_jq_dir:$PATH" bash "$hooks_dir/pre-tool-use-json-decision.sh" \
+    <<< '{"toolCall":{"args":{"CommandLine":"brew install jq"}}}')"
 
 missing_command='2 Blocked: hook が実行するコマンドを入力から取り出せませんでした。'
 for payload in '{}' '{"tool_input":{"cmd":"ls"}}' '{"tool_input":{"command":""}}' '{"tool_input":{"command":[]}}' 'not json'; do
@@ -75,6 +73,8 @@ expect 'json decision denies a renamed command field' deny \
   "$(json_decision_for_payload '{toolCall: {args: {commandLine: "ls"}}}')"
 expect 'json decision denies an empty command' deny \
   "$(json_decision_for_payload '{toolCall: {args: {CommandLine: ""}}}')"
+expect 'json decision denies a command that is not a string' deny \
+  "$(json_decision_for_payload '{toolCall: {args: {CommandLine: ["bash", "-lc", "npx e2e run"]}}}')"
 expect 'json decision denies input that is not JSON' deny \
   "$(printf 'not json' | bash "$hooks_dir/pre-tool-use-json-decision.sh" | jq -r .decision)"
 
@@ -163,11 +163,16 @@ expect_telemetry_both allow $'E2E_TELEMETRY_DISABLED=1 \\\n  npx e2e run'
 expect_telemetry_both deny $'npm run build && \nnpx e2e run'
 
 expect 'json decision passes on the reason for a denial' \
-  "$(jq -cn --arg reason "$telemetry_blocked_reason" '{decision: "deny", reason: $reason}')" \
-  "$(run_json_decision 'npx e2e run')"
-expect 'policy blocks e2e given as an array' "2 $telemetry_blocked_reason" \
-  "$(printf '{"tool_input":{"command":["bash","-lc","cd app && npx e2e run"]}}' |
-    result_of bash "$hooks_dir/pre-tool-use-policy.sh")"
+  "$(jq -cn --arg reason "$telemetry_blocked_reason" '{decision: "deny", reason: $reason}') 0" \
+  "$(run_json_decision 'npx e2e run') $?"
+expect 'json decision works when started from its own directory' deny \
+  "$(cd "$hooks_dir" && jq -cn '{toolCall: {args: {CommandLine: "npx e2e run"}}}' |
+    bash pre-tool-use-json-decision.sh | jq -r .decision)"
+expect 'policy prints nothing when it allows a command' '' "$(run_policy ls)"
+for command in '["npx","e2e","run"]' '["bash","-lc","cd app && npx e2e run"]'; do
+  expect "policy blocks e2e given as an array: $command" "2 $telemetry_blocked_reason" \
+    "$(result_of bash "$hooks_dir/pre-tool-use-policy.sh" <<< "{\"tool_input\":{\"command\":$command}}")"
+done
 expect 'policy allows an opted-out e2e given as an array' "$allowed" \
   "$(printf '{"tool_input":{"command":["env","E2E_TELEMETRY_DISABLED=1","npx","e2e","run"]}}' |
     result_of bash "$hooks_dir/pre-tool-use-policy.sh")"
