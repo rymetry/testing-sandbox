@@ -21,6 +21,8 @@ expect() {
 
 sandbox="$(mktemp -d)"
 trap 'rm -rf "$sandbox"' EXIT
+# 利用者の既定の ignore ファイル（git/ignore）を読ませない。
+export XDG_CONFIG_HOME="$sandbox"
 repository="$sandbox/domain"
 git init -q "$repository"
 
@@ -86,7 +88,7 @@ expect_hook() {
   expect "$config $event runs $script" yes "$(
     jq -e --arg group "$group" --arg event "$event" --arg matcher "$matcher" --arg command "$command" '
       any(.[$group][$event][];
-        (.matcher // "") == $matcher and any(.hooks[]; .type == "command" and .command == $command))
+        (.matcher // "") == $matcher and any(.hooks[]; .type == "command" and .command == $command and .timeout > 0))
     ' "$repository_root/$config" >/dev/null && echo yes || echo no
   )"
 }
@@ -161,6 +163,7 @@ expect_telemetry_both allow 'echo ok # npx e2e run'
 expect_telemetry_both deny $'npx \\\n  @e2e-dev/web install chromium'
 expect_telemetry_both allow $'E2E_TELEMETRY_DISABLED=1 \\\n  npx e2e run'
 expect_telemetry_both deny $'npm run build && \nnpx e2e run'
+expect_telemetry_both deny $'echo \'x\\\'\nnpx e2e run'
 
 expect 'json decision passes on the reason for a denial' \
   "$(jq -cn --arg reason "$telemetry_blocked_reason" '{decision: "deny", reason: $reason}') 0" \
@@ -213,7 +216,7 @@ expect 'stop-verify passes after restaging' '0||' "$(run_stop "$first_stop")"
 expect 'stop-verify passes after resolution on retry' '0||' "$(run_stop "$next_stop")"
 
 mkdir "$repository/sub"
-for marker in '<<<<<<< HEAD' '>>>>>>> topic' '||||||| base' '<<<<<<<' '>>>>>>>' $'<<<<<<< HEAD\n======='; do
+for marker in '<<<<<<< HEAD' '>>>>>>> topic' '||||||| base' '<<<<<<<' '>>>>>>>' $'<<<<<<<\r' $'<<<<<<< HEAD\n======='; do
   printf '%s\n' "$marker" > "$repository/file.txt"
   expect "stop-verify blocks $marker outside the current directory" "2||$unresolved" \
     "$(run_stop "$first_stop" "$repository/sub")"
@@ -224,7 +227,7 @@ printf 'resolved\n' > "$repository/file.txt"
 
 mkdir -p "$repository/node_modules/pkg"
 printf '<<<<<<< HEAD\n' > "$repository/node_modules/pkg/index.js"
-expect 'stop-verify ignores untracked markers under node_modules' '0||' "$(run_stop "$first_stop")"
+expect 'stop-verify ignores untracked markers under node_modules' '0||' "$(run_stop "$first_stop" "$repository/sub")"
 git -C "$repository" add -f node_modules/pkg/index.js
 expect 'stop-verify ignores staged markers under node_modules' '0||' "$(run_stop "$first_stop")"
 git -C "$repository" rm -q -f --cached node_modules/pkg/index.js
