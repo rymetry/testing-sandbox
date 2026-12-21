@@ -35,6 +35,6 @@ description: 単体テスト・結合テストを書く・直すときの指針�
 - 生き残りやすい変異の型と、検出するテストの書き方:[references/mutation-patterns.md](references/mutation-patterns.md)
 - 生き残った変異が既存のどの型にも当てはまらず、見逃した理由が他のコードにも当てはまる場合は、`references/mutation-patterns.md` への追加を提案する。スキルの更新が依頼に含まれる場合に限り、既存の形式で末尾に追記し、変更を報告する。
 - `mutator` を導入しているプロジェクトでは、ツールの導入と実行は `mutator` スキル、生き残った変異をテストで埋める手順は `mutation-test-loop` スキルに従う。
-- このリポジトリの `mutator` は Unit(`tests/unit/`)だけを実行する。Integration・E2E が守るコード(画面や API ハンドラなど)の変異は、Unit が届かなければ not reached、Unit が import するファイルにあれば not detected・not infected として報告される。どちらも想定どおりの結果で、層ごとに守るものを分ける方針([docs/architecture/overview.md](../../../docs/architecture/overview.md))を変えてまで Unit で埋めない。そのコードを守る層のテストを、上の型に沿って読んで確かめる。`scripts/` は変異の対象外。
-- Unit テストのファイルを変えると、そのファイルの全テストが届く変異が選ばれるので、変更と関係のない既存の検出漏れも一覧に出る。依頼の範囲に入らないものは、埋めずに報告する。
+- このリポジトリの `mutator` は Unit(`tests/unit/`)だけを実行する。Integration・E2E が守るコード(画面や API ハンドラなど)の変異は、Unit がその箇所を実行しなければ not reached、実行しても差を検出しなければ not detected・not infected として報告される。Unit が import したファイルでも、呼ばれない関数の中は not reached になる。どちらも想定どおりの結果で、層ごとに守るものを分ける方針([docs/architecture/overview.md](../../../docs/architecture/overview.md))を変えてまで Unit で埋めない。そのコードを守る層のテストを、上の型に沿って読んで確かめる。`scripts/` は変異の対象外。
+- Unit テストのファイルを変えると、そのファイルの全テストが届く変異が選ばれる。ソースの行を置き換えると、直前の行の変異も選ばれる。どちらの場合も、変更と関係のない既存の検出漏れが一覧に出る。依頼の範囲に入らないものは、埋めずに報告する。
 - どの入力でも結果が変わらない等価な変異は、実装の内部を固定するテストで無理に落とさない。等価と判断した理由を記録する。等価と決める前に、上流の検査が違いを隠していないかを確かめる。
