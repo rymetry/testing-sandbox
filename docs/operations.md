@@ -19,6 +19,13 @@ Worker の設定は `cloudflare.config.ts` に書きます。`npm run build`（`
 
 本番デプロイは Cloudflare Workers Builds（Git 連携）で行います。`main` ブランチを連携し、ビルドコマンドに `npm run build`、デプロイコマンドに `CF_SEND_TELEMETRY=false npx cf deploy --prebuilt` を設定しておくことで、`main` への push 時に自動でビルドと本番デプロイが実行されます。GitHub Actions のデプロイ用ワークフローや、GitHub Secrets への `CLOUDFLARE_API_TOKEN` 設定は不要です。
 
+次の場合、`cf deploy` は本番を更新せずにエラーで止まり、本番は前の版のまま残ります。
+
+- Worker を最後に変更したのがダッシュボードか API だったとき（`Aborting the upload operation because of conflicts.`）
+- 段階的デプロイで、複数の版にトラフィックを分けているとき（`Deploy cancelled. The active traffic split is unchanged.`）
+
+ビルドログにこのエラーが出たら、上書きしてよい変更かを確かめてから、手元で `npm run deploy -- --force` を実行します。
+
 ### PR プレビューの方針
 
 Cloudflare Workers Builds の非本番ブランチのプレビュービルドは**無効**にしています。プレビュービルドは依存のインストールスクリプトとビルドを、デプロイ用の API トークンがある Cloudflare 側の環境で実行します。Dependabot のブランチでは自動マージの検証より前に未検証の依存コードがそこで動きますが、Workers Builds の設定では `dependabot/*` ブランチだけを対象から外せないためです。PR の変更を画面で確かめるときは、ブランチを手元に取り込んで `npm run dev` で確認します。
