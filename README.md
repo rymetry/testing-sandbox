@@ -31,7 +31,7 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | `npm run test:coverage` | Unit をカバレッジ付き（`coverage/`）、続けて Integration を実行 |
 | `npm run test:e2e` | ビルド成果物を空きポート（`127.0.0.1`）で配信し、`tests/e2e/` を Chromium で実行（初回は `npx e2e-web install chromium` が必要。結果は `.e2e/`） |
 | `npm run test:e2e:run` | ビルド済みの `dist/` に対してテレメトリ抑止付きで `e2e run` を実行（単体テスト・デバッグ用。引数は `--` の後ろに渡す） |
-| `npx mutator --since origin/main` | `main` との差分に変異を入れ、Unit（`tests/unit/`）が検出するかを確認（キャッシュとレポートは `.mutator/`） |
+| `npx mutator --since origin/main` | `main` との差分（変えたコードと、変えた Unit テストが守るコード）に変異を入れ、Unit（`tests/unit/`）が検出するかを確認（キャッシュとレポートは `.mutator/`） |
 | `npm run deploy` | ビルドして Cloudflare Workers にデプロイ（初回のみ `npx wrangler login` が必要。詳細は [docs/operations.md](docs/operations.md)） |
 
 ## テストスイートから使う
