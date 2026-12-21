@@ -57,6 +57,10 @@ function withFixture(fn) {
     writeFixtureFile(root, 'node_modules/e2e/NOTICE', 'e2e notice\n');
     writeFixtureFile(root, 'node_modules/e2e/skills/e2e/SKILL.md', '# e2e skill\n');
     writeFixtureFile(root, 'node_modules/e2e/skills/e2e/references/guide.md', '# guide\n');
+    writeFixtureFile(root, 'node_modules/@mizchi/mutator/LICENSE', 'MIT License\n');
+    writeFixtureFile(root, 'node_modules/@mizchi/mutator/skills/mutator/SKILL.md', '# mutator skill\n');
+    writeFixtureFile(root, 'node_modules/@mizchi/mutator/skills/mutator/references/config.md', '# config\n');
+    writeFixtureFile(root, 'node_modules/@mizchi/mutator/skills/mutation-test-loop/SKILL.md', '# loop skill\n');
 
     const run = (args = [], options = {}) => {
       const result = spawnSync('bash', [scriptPath, ...args], {
@@ -74,7 +78,7 @@ function withFixture(fn) {
   }
 }
 
-test('syncs bundled skill, creates .claude/skills symlink when missing, and passes --check', () => {
+test('syncs bundled skills of every package with its own license files, creates .claude/skills symlinks when missing, and passes --check', () => {
   withFixture(({ root, run }) => {
     const nestedCwd = join(root, 'sub/dir');
     mkdirSync(nestedCwd, { recursive: true });
@@ -88,6 +92,19 @@ test('syncs bundled skill, creates .claude/skills symlink when missing, and pass
     assert.equal(readFileSync(join(root, '.agents/skills/e2e/LICENSE'), 'utf8'), 'Apache License 2.0\n');
     assert.equal(readFileSync(join(root, '.agents/skills/e2e/NOTICE'), 'utf8'), 'e2e notice\n');
     assert.equal(readlinkSync(join(root, '.claude/skills/e2e')), '../../.agents/skills/e2e');
+
+    assert.equal(readFileSync(join(root, '.agents/skills/mutator/SKILL.md'), 'utf8'), '# mutator skill\n');
+    assert.equal(readFileSync(join(root, '.agents/skills/mutator/references/config.md'), 'utf8'), '# config\n');
+    assert.equal(readFileSync(join(root, '.agents/skills/mutator/LICENSE'), 'utf8'), 'MIT License\n');
+    assert.equal(existsSync(join(root, '.agents/skills/mutator/NOTICE')), false);
+    assert.equal(readlinkSync(join(root, '.claude/skills/mutator')), '../../.agents/skills/mutator');
+    assert.equal(readFileSync(join(root, '.agents/skills/mutation-test-loop/SKILL.md'), 'utf8'), '# loop skill\n');
+    assert.equal(readFileSync(join(root, '.agents/skills/mutation-test-loop/LICENSE'), 'utf8'), 'MIT License\n');
+    assert.equal(existsSync(join(root, '.agents/skills/mutation-test-loop/NOTICE')), false);
+    assert.equal(
+      readlinkSync(join(root, '.claude/skills/mutation-test-loop')),
+      '../../.agents/skills/mutation-test-loop',
+    );
 
     const checkResult = run(['--check'], { cwd: nestedCwd });
     assert.equal(checkResult.status, 0, checkResult.stderr);
@@ -140,6 +157,22 @@ test('detects modified SKILL.md, LICENSE, NOTICE, and extra root files, then res
       'extra file',
       (root) => writeFixtureFile(root, '.agents/skills/e2e/extra.md', 'stale\n'),
       (root) => assert.equal(existsSync(join(root, '.agents/skills/e2e/extra.md')), false),
+    ],
+    [
+      'modified SKILL.md of a later package',
+      (root) => writeFixtureFile(root, '.agents/skills/mutator/SKILL.md', '# drifted\n'),
+      (root) => assert.equal(readFileSync(join(root, '.agents/skills/mutator/SKILL.md'), 'utf8'), '# mutator skill\n'),
+    ],
+    [
+      'modified LICENSE of the last skill',
+      (root) => writeFixtureFile(root, '.agents/skills/mutation-test-loop/LICENSE', 'Modified license\n'),
+      (root) =>
+        assert.equal(readFileSync(join(root, '.agents/skills/mutation-test-loop/LICENSE'), 'utf8'), 'MIT License\n'),
+    ],
+    [
+      'NOTICE in the copy of a package that ships none',
+      (root) => writeFixtureFile(root, '.agents/skills/mutator/NOTICE', 'e2e notice\n'),
+      (root) => assert.equal(existsSync(join(root, '.agents/skills/mutator/NOTICE')), false),
     ],
   ]) {
     withFixture(({ root, run }) => {
@@ -194,25 +227,37 @@ test('detects and syncs nested NOTICE added upstream under a subdirectory', () =
   });
 });
 
-test('rejects upstream LICENSE or NOTICE placed directly inside the bundled skill directory', () => {
-  for (const filename of ['LICENSE', 'NOTICE']) {
+test('rejects a bundled skill file that collides with a license file layered from its package root', () => {
+  for (const [skillDir, copyDir, filename] of [
+    ['node_modules/e2e/skills/e2e', '.agents/skills/e2e', 'LICENSE'],
+    ['node_modules/e2e/skills/e2e', '.agents/skills/e2e', 'NOTICE'],
+    ['node_modules/@mizchi/mutator/skills/mutation-test-loop', '.agents/skills/mutation-test-loop', 'LICENSE'],
+  ]) {
     withFixture(({ root, run }) => {
       assert.equal(run().status, 0);
-      writeFixtureFile(root, `node_modules/e2e/skills/e2e/${filename}`, 'bundled root collision\n');
+      writeFixtureFile(root, `${skillDir}/${filename}`, 'bundled root collision\n');
 
       const check = run(['--check']);
       assert.equal(check.status, 1);
-      assert.match(check.stderr, new RegExp(`node_modules/e2e/skills/e2e/${filename}.*既に存在します`));
+      assert.match(check.stderr, new RegExp(`${skillDir}/${filename}.*既に存在します`));
 
       const resync = run();
       assert.equal(resync.status, 1);
-      assert.match(resync.stderr, new RegExp(`node_modules/e2e/skills/e2e/${filename}.*既に存在します`));
-      assert.notEqual(
-        readFileSync(join(root, `.agents/skills/e2e/${filename}`), 'utf8'),
-        'bundled root collision\n',
-      );
+      assert.match(resync.stderr, new RegExp(`${skillDir}/${filename}.*既に存在します`));
+      assert.notEqual(readFileSync(join(root, `${copyDir}/${filename}`), 'utf8'), 'bundled root collision\n');
     });
   }
+});
+
+test('copies a NOTICE bundled inside a skill whose package layers only LICENSE', () => {
+  withFixture(({ root, run }) => {
+    writeFixtureFile(root, 'node_modules/@mizchi/mutator/skills/mutator/NOTICE', 'bundled notice\n');
+
+    const sync = run();
+    assert.equal(sync.status, 0, sync.stderr);
+    assert.equal(readFileSync(join(root, '.agents/skills/mutator/NOTICE'), 'utf8'), 'bundled notice\n');
+    assert.equal(run(['--check']).status, 0);
+  });
 });
 
 test('rejects unlisted directories, hidden directories, regular files, and symlinks under skills/', () => {
@@ -226,6 +271,21 @@ test('rejects unlisted directories, hidden directories, regular files, and symli
       'unlisted skill directory sharing prefix with listed skill',
       (root) => writeFixtureFile(root, 'node_modules/e2e/skills/e2e-extra/SKILL.md', '# extra\n'),
       /一覧にないスキル e2e-extra/,
+    ],
+    [
+      'unlisted skill directory in a later package',
+      (root) => writeFixtureFile(root, 'node_modules/@mizchi/mutator/skills/extra-skill/SKILL.md', '# extra\n'),
+      /node_modules\/@mizchi\/mutator に一覧にないスキル extra-skill/,
+    ],
+    [
+      'skill listed only for another package',
+      (root) => writeFixtureFile(root, 'node_modules/e2e/skills/mutator/SKILL.md', '# misplaced\n'),
+      /node_modules\/e2e に一覧にないスキル mutator/,
+    ],
+    [
+      'skill of an earlier package bundled in a later package',
+      (root) => writeFixtureFile(root, 'node_modules/@mizchi/mutator/skills/e2e/SKILL.md', '# misplaced\n'),
+      /node_modules\/@mizchi\/mutator に一覧にないスキル e2e/,
     ],
     [
       'hidden skill directory',
@@ -276,12 +336,19 @@ test('rejects invalid CLI arguments without writing files', () => {
   }
 });
 
-test('rejects missing prerequisites or missing bundled e2e skill', () => {
+test('rejects missing prerequisites or missing bundled skills of any package', () => {
   for (const [relPath, expectedPattern] of [
     ['node_modules/e2e/skills', /node_modules\/e2e\/skills がありません/],
     ['node_modules/e2e/LICENSE', /node_modules\/e2e\/LICENSE がありません/],
     ['node_modules/e2e/NOTICE', /node_modules\/e2e\/NOTICE がありません/],
-    ['node_modules/e2e/skills/e2e', /e2e がパッケージに同梱されていません/],
+    ['node_modules/e2e/skills/e2e', /e2e が node_modules\/e2e に同梱されていません/],
+    ['node_modules/@mizchi/mutator/skills', /node_modules\/@mizchi\/mutator\/skills がありません/],
+    ['node_modules/@mizchi/mutator/LICENSE', /node_modules\/@mizchi\/mutator\/LICENSE がありません/],
+    ['node_modules/@mizchi/mutator/skills/mutator', /mutator が node_modules\/@mizchi\/mutator に同梱されていません/],
+    [
+      'node_modules/@mizchi/mutator/skills/mutation-test-loop',
+      /mutation-test-loop が node_modules\/@mizchi\/mutator に同梱されていません/,
+    ],
   ]) {
     withFixture(({ root, run }) => {
       rmSync(join(root, relPath), { recursive: true, force: true });
@@ -292,6 +359,18 @@ test('rejects missing prerequisites or missing bundled e2e skill', () => {
       }
     });
   }
+});
+
+test('writes no skill of any package when a later package is invalid', () => {
+  withFixture(({ root, run }) => {
+    rmSync(join(root, 'node_modules/@mizchi/mutator/LICENSE'));
+
+    const sync = run();
+    assert.equal(sync.status, 1);
+    assert.match(sync.stderr, /node_modules\/@mizchi\/mutator\/LICENSE がありません/);
+    assert.equal(existsSync(join(root, '.agents')), false);
+    assert.equal(existsSync(join(root, '.claude')), false);
+  });
 });
 
 test('validates .agents/skills/e2e directory and .claude/skills/e2e symlink integrity', () => {

@@ -6,11 +6,13 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 cd "$(cd "$script_dir/../.." && pwd)"
 
-package=node_modules/e2e
+# パッケージごとに、スキルの直下へ重ねるパッケージ直下のライセンス表記、写すスキル、
+# 同梱されているが写さないと決めたスキルを、それぞれ空白区切りで書く。
 # 写すスキルは明示する。同梱されたものをすべて写すと、同じ名前のこのリポジトリのスキルを上書きする。
-skills_to_sync=(e2e)
-# 同梱されているが写さないと決めたスキルは、ここに書く。
-skills_to_skip=()
+each_package() {
+  "$1" node_modules/e2e 'LICENSE NOTICE' 'e2e' ''
+  "$1" node_modules/@mizchi/mutator 'LICENSE' 'mutator mutation-test-loop' ''
+}
 
 fail() {
   echo "sync-skills: $1" >&2
@@ -19,7 +21,8 @@ fail() {
 
 is_listed_skill() {
   local target="$1" item
-  for item in ${skills_to_sync[@]+"${skills_to_sync[@]}"} ${skills_to_skip[@]+"${skills_to_skip[@]}"}; do
+  shift
+  for item in "$@"; do
     if [ "$item" = "$target" ]; then
       return 0
     fi
@@ -35,23 +38,43 @@ else
   fail "引数は --check だけを受け付けます: $*"
 fi
 
-[ -d "$package/skills" ] || fail "$package/skills がありません。先に npm ci を実行してください。"
-[ -f "$package/LICENSE" ] || fail "$package/LICENSE がありません。"
-[ -f "$package/NOTICE" ] || fail "$package/NOTICE がありません。"
+validate_package() {
+  local package="$1" notices="$2" skills_to_sync="$3" skills_to_skip="$4"
+  local notice entry name skill bundled
 
-# 一覧にないスキルや想定外のエントリは自動では写さない。エージェントへの指示が増えるため、中身を確認して決める。
-shopt -s dotglob nullglob
-bundled_entries=("$package"/skills/*)
-shopt -u dotglob nullglob
-for entry in ${bundled_entries[@]+"${bundled_entries[@]}"}; do
-  name="$(basename "$entry")"
-  if [ ! -d "$entry" ] || [ -L "$entry" ]; then
-    fail "$package/skills に想定外のエントリ $name があります。パッケージ構成の変化を確認してください。"
-  fi
-  if ! is_listed_skill "$name"; then
-    fail "一覧にないスキル $name が同梱されています。中身を確認し、このスクリプトの skills_to_sync か skills_to_skip に足してください。"
-  fi
-done
+  [ -d "$package/skills" ] || fail "$package/skills がありません。先に npm ci を実行してください。"
+  for notice in $notices; do
+    [ -f "$package/$notice" ] || fail "$package/$notice がありません。"
+  done
+
+  # 一覧にないスキルや想定外のエントリは自動では写さない。エージェントへの指示が増えるため、中身を確認して決める。
+  shopt -s dotglob nullglob
+  local bundled_entries=("$package"/skills/*)
+  shopt -u dotglob nullglob
+  for entry in ${bundled_entries[@]+"${bundled_entries[@]}"}; do
+    name="$(basename "$entry")"
+    if [ ! -d "$entry" ] || [ -L "$entry" ]; then
+      fail "$package/skills に想定外のエントリ $name があります。パッケージ構成の変化を確認してください。"
+    fi
+    # shellcheck disable=SC2086
+    if ! is_listed_skill "$name" $skills_to_sync $skills_to_skip; then
+      fail "$package に一覧にないスキル $name が同梱されています。中身を確認し、このスクリプトの一覧の写すスキルか写さないスキルに足してください。"
+    fi
+  done
+
+  for skill in $skills_to_sync; do
+    bundled="$package/skills/$skill"
+    if [ ! -d "$bundled" ] || [ -L "$bundled" ]; then
+      fail "$skill が $package に同梱されていません。名前の変更か削除を確認し、写しとこの一覧を直してください。"
+    fi
+    # パッケージ直下のライセンス表記をスキル直下へ重ねるため、同名ファイルが同梱側に増えたら上書きせず止める。
+    for notice in $notices; do
+      if [ -e "$bundled/$notice" ] || [ -L "$bundled/$notice" ]; then
+        fail "$bundled/$notice がパッケージ同梱スキル内に既に存在します。パッケージ直下の $notice との扱いを確認してください。"
+      fi
+    done
+  done
+}
 
 stage_root="$(mktemp -d)"
 cleanup() {
@@ -62,51 +85,49 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for skill in ${skills_to_sync[@]+"${skills_to_sync[@]}"}; do
-  bundled="$package/skills/$skill"
-  copy=".agents/skills/$skill"
-  link=".claude/skills/$skill"
-  link_target="../../.agents/skills/$skill"
-  stage="$stage_root/$skill"
+sync_package() {
+  local package="$1" notices="$2" skills_to_sync="$3"
+  local skill notice bundled copy link link_target stage
 
-  if [ ! -d "$bundled" ] || [ -L "$bundled" ]; then
-    fail "$skill がパッケージに同梱されていません。名前の変更か削除を確認し、写しとこの一覧を直してください。"
-  fi
+  for skill in $skills_to_sync; do
+    bundled="$package/skills/$skill"
+    copy=".agents/skills/$skill"
+    link=".claude/skills/$skill"
+    link_target="../../.agents/skills/$skill"
+    stage="$stage_root/$skill"
 
-  # パッケージ直下の LICENSE / NOTICE をスキル直下へ重ねるため、同名ファイルが同梱側に増えたら上書きせず止める。
-  if [ -e "$bundled/LICENSE" ] || [ -L "$bundled/LICENSE" ]; then
-    fail "$bundled/LICENSE がパッケージ同梱スキル内に既に存在します。パッケージ直下の LICENSE との扱いを確認してください。"
-  fi
-  if [ -e "$bundled/NOTICE" ] || [ -L "$bundled/NOTICE" ]; then
-    fail "$bundled/NOTICE がパッケージ同梱スキル内に既に存在します。パッケージ直下の NOTICE との扱いを確認してください。"
-  fi
+    mkdir -p "$stage"
+    rsync -a "$bundled/" "$stage/"
+    chmod -R u+w "$stage"
+    for notice in $notices; do
+      install -m 644 "$package/$notice" "$stage/$notice"
+    done
 
-  mkdir -p "$stage"
-  rsync -a "$bundled/" "$stage/"
-  chmod -R u+w "$stage"
-  install -m 644 "$package/LICENSE" "$stage/LICENSE"
-  install -m 644 "$package/NOTICE" "$stage/NOTICE"
-
-  if "$check_only"; then
-    if [ ! -d "$copy" ] || [ -L "$copy" ]; then
-      fail "$copy がありません。bash .github/scripts/sync-skills.sh を実行してください。"
+    if "$check_only"; then
+      if [ ! -d "$copy" ] || [ -L "$copy" ]; then
+        fail "$copy がありません。bash .github/scripts/sync-skills.sh を実行してください。"
+      fi
+      if ! diff -ru "$stage" "$copy"; then
+        fail "$copy がパッケージ同梱スキルと一致しません。bash .github/scripts/sync-skills.sh を実行してください。"
+      fi
+    else
+      if [ -L "$copy" ] || { [ -e "$copy" ] && [ ! -d "$copy" ]; }; then
+        fail "$copy がディレクトリではありません。"
+      fi
+      mkdir -p "$copy"
+      chmod -R u+w "$copy"
+      rsync -a --delete "$stage/" "$copy/"
+      mkdir -p "$(dirname "$link")"
+      # 何もないときだけリンクを作る。ディレクトリがある場所に作ると、その中にリンクができる。
+      [ -e "$link" ] || [ -L "$link" ] || ln -s "$link_target" "$link"
     fi
-    if ! diff -ru "$stage" "$copy"; then
-      fail "$copy がパッケージ同梱スキルと一致しません。bash .github/scripts/sync-skills.sh を実行してください。"
-    fi
-  else
-    if [ -L "$copy" ] || { [ -e "$copy" ] && [ ! -d "$copy" ]; }; then
-      fail "$copy がディレクトリではありません。"
-    fi
-    mkdir -p "$copy"
-    chmod -R u+w "$copy"
-    rsync -a --delete "$stage/" "$copy/"
-    mkdir -p "$(dirname "$link")"
-    # 何もないときだけリンクを作る。ディレクトリがある場所に作ると、その中にリンクができる。
-    [ -e "$link" ] || [ -L "$link" ] || ln -s "$link_target" "$link"
-  fi
 
-  if [ "$(readlink "$link" 2>/dev/null || true)" != "$link_target" ]; then
-    fail "$link が $link_target へのシンボリックリンクではありません。"
-  fi
-done
+    if [ "$(readlink "$link" 2>/dev/null || true)" != "$link_target" ]; then
+      fail "$link が $link_target へのシンボリックリンクではありません。"
+    fi
+  done
+}
+
+# パッケージ側の不備は、どのパッケージのスキルを写すよりも前にすべて確かめる。
+each_package validate_package
+each_package sync_package
