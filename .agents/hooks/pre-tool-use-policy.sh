@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# テレメトリ抑止なしの e2e CLI の直接実行を、エージェントが実行する前に止める。
-# main への push は、コマンドの文字列からではなく Git の pre-push（.agents/hooks/pre-push）で判定する。
-# 既定では Claude Code / Codex の入力を読み、終了コードで返す。--json-decision では Antigravity の入力を読み、JSON で返す。
 set -uo pipefail
 
 output=exit-code
@@ -17,20 +14,18 @@ allow() {
   exit 0
 }
 
-# 理由は JSON の文字列にそのまま埋めるので、引用符とバックスラッシュを含まない固定の文だけを渡す。
 deny() {
   if [ "$output" = exit-code ]; then
     echo "$1" >&2
     exit 2
   fi
-  printf '{"decision":"deny","reason":"%s"}\n' "$1"
+  jq -cn --arg reason "$1" '{decision: "deny", reason: $reason}'
   exit 0
 }
 
 # jq を入れるコマンドまで止めないよう、jq がない、または動かないときは判定しない。
 jq -n 1 >/dev/null 2>&1 || allow
 
-# 引数の配列で渡されたコマンドは 1 行につなぎ、行継続（バックスラッシュと改行）もつなぐ。
 command_line="$(jq -er --arg path "$command_path" '
   [getpath($path / ".") // empty] | flatten | join(" ") | select(length > 0) | gsub("\\\\\n"; " ")
 ' 2>/dev/null)" ||

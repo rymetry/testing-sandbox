@@ -43,7 +43,6 @@ json_decision() {
 
 allowed='0 '
 
-# jq を入れるコマンドを止めないよう、jq がない、または動かないときは判定しない。
 broken_jq_dir="$sandbox/broken-jq"
 mkdir "$broken_jq_dir"
 printf '#!/bin/sh\nexit 126\n' > "$broken_jq_dir/jq"
@@ -57,7 +56,6 @@ for path in /nonexistent "$broken_jq_dir"; do
       PATH="$path" /bin/bash "$hooks_dir/pre-tool-use-json-decision.sh")"
 done
 
-# コマンドを取り出せない入力は判定できないので、許可せずに止める。
 missing_command='2 Blocked: hook が実行するコマンドを入力から取り出せませんでした。'
 for payload in '{}' '{"tool_input":{"cmd":"ls"}}' '{"tool_input":{"command":""}}' '{"tool_input":{"command":[]}}' 'not json'; do
   expect "policy blocks a payload without a command: $payload" "$missing_command" \
@@ -150,7 +148,6 @@ expect 'policy blocks e2e given as an array' "2 $telemetry_blocked_reason" \
 expect 'policy allows an opted-out e2e given as an array' "$allowed" \
   "$(printf '{"tool_input":{"command":["env","E2E_TELEMETRY_DISABLED=1","npx","e2e","run"]}}' |
     result_of bash "$hooks_dir/pre-tool-use-policy.sh")"
-# 入力には作業ディレクトリや直前のユーザー発言も含まれるので、実行するコマンドだけを判定する。
 expect 'json decision ignores e2e outside the command' '{"decision":"allow"}' \
   "$(printf '{"cwd":"/work/e2e","lastUserInput":"npx e2e run","toolCall":{"args":{"CommandLine":"ls"}}}' |
     bash "$hooks_dir/pre-tool-use-json-decision.sh")"
