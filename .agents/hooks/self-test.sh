@@ -155,67 +155,77 @@ expect 'json decision ignores e2e outside the command' '{"decision":"allow"}' \
   "$(printf '{"cwd":"/work/e2e","lastUserInput":"npx e2e run","toolCall":{"args":{"CommandLine":"ls"}}}' |
     bash "$hooks_dir/pre-tool-use-json-decision.sh")"
 
-printf 'resolved\n<<<<<<<<\n<<<<<<<HEAD\n========\n>>>>>>>main\n|||||||base\n' > "$repository/file.txt"
-git -C "$repository" add file.txt
-expect 'stop-verify passes without conflict markers' 0 \
-  "$(cd "$repository" && bash "$hooks_dir/stop-verify.sh" </dev/null >/dev/null 2>&1; echo $?)"
-# Markdown の見出し下線など、他のマーカーがないファイルの ======= だけでは止めない。
-printf 'Title\n=======\n' > "$repository/file.txt"
-git -C "$repository" add file.txt
-expect 'stop-verify ignores ======= without other markers' 0 \
-  "$(cd "$repository" && bash "$hooks_dir/stop-verify.sh" </dev/null >/dev/null 2>&1; echo $?)"
-for marker in '<<<<<<< HEAD' '<<<<<<<' '>>>>>>> origin/main' '>>>>>>>' '||||||| base' $'<<<<<<< HEAD\n======='; do
-  printf '%s\n' "$marker" > "$repository/file.txt"
-  git -C "$repository" add file.txt
-  expect "stop-verify blocks conflict marker: $marker" 2 \
-    "$(cd "$repository" && bash "$hooks_dir/stop-verify.sh" </dev/null >/dev/null 2>&1; echo $?)"
-done
-mkdir -p "$repository/node_modules/pkg"
+run_stop() {
+  local output
+  output="$(cd "${2:-$repository}" && bash "$hooks_dir/stop-verify.sh" <<< "$1" 2>"$sandbox/stop.err")"
+  echo "$?|$output|$(<"$sandbox/stop.err")"
+}
+
+first_stop='{"hook_event_name":"Stop","stop_hook_active":false}'
+next_stop='{"hook_event_name":"Stop","stop_hook_active":true}'
+unresolved='コンフリクトマーカーが残っています。作業範囲外なら変更せず、未解決と報告してください。'
+check_failed='コンフリクトマーカーの検査に失敗しました。git grep の終了コードは 128 です。'
+
 printf 'resolved\n' > "$repository/file.txt"
+git -C "$repository" add file.txt
+expect 'stop-verify passes without conflict markers' '0||' "$(run_stop "$first_stop")"
+printf '<<<<<<<\nours\n=======\ntheirs\n>>>>>>>\n' > "$repository/file.txt"
+git -C "$repository" add file.txt
+expect 'stop-verify blocks conflict markers' "2||$unresolved" "$(run_stop '')"
+expect 'stop-verify still blocks when stop_hook_active is false' "2||$unresolved" \
+  "$(run_stop '{"stop_hook_active": false, "x": true}')"
+expect 'stop-verify reports unresolved markers on retry' "0|{\"systemMessage\":\"$unresolved\"}|" \
+  "$(run_stop "$next_stop")"
+
+expect 'stop-verify warns if jq cannot read the retry flag' \
+  "0|{\"systemMessage\":\"$unresolved jq で Stop の入力を確認できませんでした。\"}|" \
+  "$(PATH="$broken_jq_dir:$PATH" run_stop "$next_stop")"
+
+printf 'resolved\n' > "$repository/file.txt"
+expect 'stop-verify blocks staged markers' "2||$unresolved" "$(run_stop "$first_stop")"
+git -C "$repository" add file.txt
+expect 'stop-verify passes after restaging' '0||' "$(run_stop "$first_stop")"
+expect 'stop-verify passes after resolution on retry' '0||' "$(run_stop "$next_stop")"
+
+mkdir "$repository/sub"
+for marker in '<<<<<<< HEAD' '>>>>>>> topic' '||||||| base' '<<<<<<<' '>>>>>>>' $'<<<<<<< HEAD\n======='; do
+  printf '%s\n' "$marker" > "$repository/file.txt"
+  expect "stop-verify blocks $marker outside the current directory" "2||$unresolved" \
+    "$(run_stop "$first_stop" "$repository/sub")"
+done
+printf 'resolved\n<<<<<<<<\n<<<<<<<HEAD\n<<<<<< HEAD\n========\n>>>>>>>main\n|||||||base\n' > "$repository/file.txt"
+expect 'stop-verify allows similar text' '0||' "$(run_stop "$first_stop")"
+printf 'resolved\n' > "$repository/file.txt"
+
+mkdir -p "$repository/node_modules/pkg"
 printf '<<<<<<< HEAD\n' > "$repository/node_modules/pkg/index.js"
-git -C "$repository" add file.txt
+expect 'stop-verify ignores untracked markers under node_modules' '0||' "$(run_stop "$first_stop")"
 git -C "$repository" add -f node_modules/pkg/index.js
-expect 'stop-verify ignores markers under node_modules' 0 \
-  "$(cd "$repository" && bash "$hooks_dir/stop-verify.sh" </dev/null >/dev/null 2>&1; echo $?)"
-git -C "$repository" rm -q --cached node_modules/pkg/index.js
+expect 'stop-verify ignores staged markers under node_modules' '0||' "$(run_stop "$first_stop")"
+git -C "$repository" rm -q -f --cached node_modules/pkg/index.js
 rm -rf "$repository/node_modules"
-mkdir -p "$repository/sub/dir"
-printf '<<<<<<< HEAD\n' > "$repository/file.txt"
-git -C "$repository" add file.txt
-expect 'stop-verify checks repo root when invoked from a subdirectory' 2 \
-  "$(cd "$repository/sub/dir" && bash "$hooks_dir/stop-verify.sh" </dev/null >/dev/null 2>&1; echo $?)"
-expect 'stop-verify still blocks when stop_hook_active is false' 2 \
-  "$(cd "$repository" && echo '{"stop_hook_active": false, "x": true}' | bash "$hooks_dir/stop-verify.sh" >/dev/null 2>&1; echo $?)"
-expect 'stop-verify lets the agent stop on the retry after a block' 0 \
-  "$(cd "$repository" && echo '{"stop_hook_active": true}' | bash "$hooks_dir/stop-verify.sh" >/dev/null 2>&1; echo $?)"
-git -C "$repository" rm -q --cached file.txt
-expect 'stop-verify checks untracked files' 2 \
-  "$(cd "$repository" && bash "$hooks_dir/stop-verify.sh" </dev/null >/dev/null 2>&1; echo $?)"
-rm "$repository/file.txt"
-# GNU xargs は入力が空でもコマンドを 1 回実行する。その挙動を真似たシムでも、マーカーのないリポジトリ全体を grep しない。
-shim_dir="$sandbox/gnu-xargs"
-mkdir -p "$shim_dir"
-cat > "$shim_dir/xargs" <<SHIM
-#!/usr/bin/env bash
-input="$sandbox/xargs-input"
-cat > "\$input"
-if [ -s "\$input" ]; then exec $(command -v xargs) "\$@" < "\$input"; fi
-no_run=0
-while case "\$1" in -0) ;; -r) no_run=1 ;; *) false ;; esac; do shift; done
-[ "\$no_run" = 1 ] || exec "\$@"
-SHIM
-chmod +x "$shim_dir/xargs"
-printf 'Title\n=======\n' > "$repository/heading.md"
-expect 'stop-verify does not grep everything when xargs runs on empty input' 0 \
-  "$(cd "$repository" && PATH="$shim_dir:$PATH" bash "$hooks_dir/stop-verify.sh" </dev/null >/dev/null 2>&1; echo $?)"
-rm "$repository/heading.md"
-# ファイル名の空白・引用符・先頭の :・非 ASCII（core.quotepath=true で引用される）でも見逃さない。
+
 git -C "$repository" config core.quotepath true
-for name in 'my file.md' "it's.md" ':glob.md' '日本語.md'; do
+for name in untracked.txt 'my file.md' "it's.md" ':glob.md' '日本語.md'; do
   printf '<<<<<<< HEAD\n' > "$repository/$name"
-  expect "stop-verify checks a file named $name" 2 \
-    "$(cd "$repository" && bash "$hooks_dir/stop-verify.sh" </dev/null >/dev/null 2>&1; echo $?)"
+  expect "stop-verify blocks markers in an untracked file named $name" "2||$unresolved" \
+    "$(run_stop "$first_stop")"
   rm "$repository/$name"
 done
+expect 'stop-verify passes after the untracked files are removed' '0||' "$(run_stop "$first_stop")"
+
+printf 'Title\n=======\n' > "$repository/heading.md"
+expect 'stop-verify ignores an untracked heading underline' '0||' "$(run_stop "$first_stop")"
+git -C "$repository" add heading.md
+expect 'stop-verify ignores a staged heading underline' '0||' "$(run_stop "$first_stop")"
+git -C "$repository" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false \
+  -c core.hooksPath=/dev/null commit -q -m heading
+expect 'stop-verify ignores a tracked heading underline' '0||' "$(run_stop "$first_stop")"
+
+printf 'invalid\n' > "$sandbox/bad-index"
+expect 'stop-verify reports an unreadable index' "2||$check_failed" \
+  "$(GIT_INDEX_FILE="$sandbox/bad-index" run_stop "$first_stop")"
+expect 'stop-verify reports a failed check on retry' "0|{\"systemMessage\":\"$check_failed\"}|" \
+  "$(GIT_INDEX_FILE="$sandbox/bad-index" run_stop "$next_stop")"
 
 [ "$failures" -eq 0 ]
