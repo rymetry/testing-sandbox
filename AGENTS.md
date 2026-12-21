@@ -14,7 +14,7 @@
 |---|---|---|
 | Typecheck | `npm run typecheck`（`src/`・`worker/`・`tests/` を型チェック） | 完了を報告する前 |
 | Build | `npm run build`（クライアントと Worker を `dist/` にビルド） | 完了を報告する前 |
-| Test | `npm run test:coverage`（Vitest、`tests/unit/`・`tests/integration/`。Unit のカバレッジの表も出す。表が要らないときは `npm test`） | 完了を報告する前 |
+| Test | `npm run test:coverage`（Vitest、`tests/unit/`・`tests/integration/`。Unit のカバレッジの表も出す） | 完了を報告する前 |
 | E2E | `npm run test:e2e`（ビルドして `npm run preview` を e2e が選んだ空きポートで起動し、`tests/e2e/` を Chromium で実行。別の作業ツリーとは同時に実行できるが、同じ作業ツリーでの同時実行は `dist/`・`.wrangler/state`・`.e2e/` を取り合うので不可） | 完了を報告する前 |
 | Skill sync check | `bash .github/scripts/sync-skills.sh --check` | 完了を報告する前 |
 | Policy tests | `node --test scripts/dependabot-policy.test.mjs` | 変更に関係するとき |
