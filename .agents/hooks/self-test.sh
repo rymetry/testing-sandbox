@@ -123,12 +123,10 @@ expect_both deny 'git -c push.default=matching push -f origin'
 expect_both deny 'git -c Push.Default=matching push -f'
 expect_both allow 'git -c push.default=matching push -f origin feature'
 
-# 作業ブランチへの通常の push は止めない。
 expect_both allow 'git push origin feature'
 expect_both allow 'git push -u origin feature'
 expect_both allow 'git push'
 
-# main の削除も履歴を失う点で force push と同じに扱う。
 expect_both deny 'git push origin :main'
 expect_both deny 'git push origin :refs/heads/main'
 expect_both deny 'git push origin --delete main'
@@ -139,7 +137,6 @@ expect_both allow 'git push origin :feature'
 expect_both allow 'git push origin --delete feature'
 expect_both allow 'git push -d origin feature'
 
-# git が受け付ける長いオプションの一意な省略形も、省略しない形と同じに扱う。
 expect_both deny 'git push --del origin main'
 expect_both deny 'git push --de origin main'
 expect_both deny 'git push --mirr origin'
@@ -150,12 +147,10 @@ expect_both deny 'git push -f --b origin'
 expect_both allow 'git push --force-i origin main'
 expect_both allow 'git push -f --ta origin'
 expect_both deny 'git push --force-w origin main'
-# --prune はリモートにしかないブランチを消す。
 expect_both deny 'git push --prune --all origin'
 expect_both deny 'git push --pru --b origin'
 expect_both allow 'git push --prune origin feature'
 
-# git 本体のオプションが取る値を、サブコマンドと取り違えない。
 expect_both deny 'git --git-dir /tmp/.git push -f origin main'
 expect_both deny 'git --work-tree /tmp push -f origin main'
 expect_both deny 'git --namespace ns push -f origin main'
@@ -432,7 +427,6 @@ expect 'json decision passes on the reason for a denial' \
 expect 'json decision allows an ordinary command' allow "$(json_decision 'npm test')"
 expect 'json decision ignores the user message' allow "$(json_decision 'ls' "$force_push")"
 
-# 別のブランチの作業ディレクトリから呼び出しても、入力の cwd のブランチで判定する。
 other_repo="$sandbox/other-repo"
 git init -q "$other_repo"
 git -C "$other_repo" symbolic-ref HEAD refs/heads/feature
@@ -666,7 +660,6 @@ expect 'policy allows e2e with the opt-out given as an array' "$allowed" \
   "$(jq -cn '{tool_input: {command: ["env", "E2E_TELEMETRY_DISABLED=1", "npx", "e2e", "run"]}}' |
     result_of bash "$hooks_dir/pre-tool-use-policy.sh")"
 
-# 終了コード、標準出力、標準エラーを 1 行で返す。
 run_stop() {
   local output
   output="$(cd "${2:-$repository}" && bash "$hooks_dir/stop-verify.sh" <<< "$1" 2>"$sandbox/stop.err")"
@@ -693,7 +686,6 @@ expect 'stop-verify warns if jq cannot read the retry flag' \
   "0|{\"systemMessage\":\"$unresolved jq で Stop の入力を確認できませんでした。\"}|" \
   "$(PATH="$broken_jq_dir:$PATH" run_stop "$next_stop")"
 
-# 作業ツリーで解消しても、ステージに残っていれば止める。
 printf 'resolved\n' > "$repository/file.txt"
 expect 'stop-verify blocks staged markers' "2||$unresolved" "$(run_stop "$first_stop")"
 git -C "$repository" add file.txt
@@ -718,7 +710,6 @@ expect 'stop-verify ignores staged markers under node_modules' '0||' "$(run_stop
 git -C "$repository" rm -q -f --cached node_modules/pkg/index.js
 rm -rf "$repository/node_modules"
 
-# 未追跡ファイルに残ったマーカーも止める。名前の空白・引用符・先頭の :・非 ASCII でも見逃さない。
 git -C "$repository" config core.quotepath true
 for name in untracked.txt 'my file.md' "it's.md" ':glob.md' '日本語.md'; do
   printf '<<<<<<< HEAD\n' > "$repository/$name"
@@ -728,7 +719,6 @@ for name in untracked.txt 'my file.md' "it's.md" ':glob.md' '日本語.md'; do
 done
 expect 'stop-verify passes after the untracked files are removed' '0||' "$(run_stop "$first_stop")"
 
-# ======= は Markdown の見出し下線にもなるので、追跡前・ステージ・追跡中のどれでも、単独では止めない。
 printf 'Title\n=======\n' > "$repository/heading.md"
 expect 'stop-verify ignores an untracked heading underline' '0||' "$(run_stop "$first_stop")"
 git -C "$repository" add heading.md

@@ -270,7 +270,6 @@ check_command() {
             case "${destination%%:*}" in main|heads/main|refs/heads/main|*\$*) force=1 ;; esac
             ;;
           --force*) force=1 ;;
-          # 削除も履歴を失う点で force push と同じに扱う。
           --de*) delete=1 ;;
           # --prune はリモートにしかないブランチを消す。
           --pru*) force=1 ;;
@@ -580,18 +579,15 @@ split_simple_commands_unquoted() {
   '
 }
 
-# git status のような大半のコマンドでは、ブランチや Git の設定を調べない。
 unquoted=${command_line//\"/}
 if [[ ${unquoted//\'/} == *git*push* ]]; then
   check_line <<<"$command_line"
 fi
 
 if [[ $command_line == *e2e* ]]; then
-  # 単語に分けるときに * などがファイル名へ展開されないようにする。
-  set -f
-  while IFS= read -r simple_command; do
-    # shellcheck disable=SC2086 # 単語に分けるために引用符を付けない。
-    if is_e2e_without_telemetry_opt_out $simple_command; then
+  while read -r -a words; do
+    (( ${#words[@]} )) || continue
+    if is_e2e_without_telemetry_opt_out "${words[@]}"; then
       deny 'Blocked: e2e CLI を直接実行するときは E2E_TELEMETRY_DISABLED=1 を付けるか npm run test:e2e / npm run test:e2e:run を使ってください。'
     fi
   done < <(printf '%s\n' "$command_line" | split_simple_commands_unquoted)

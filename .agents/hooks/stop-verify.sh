@@ -5,7 +5,6 @@ set -uo pipefail
 # ======= は Markdown の見出し下線にもなるので、単独では数えない。
 marker='^(<{7}|>{7}|[|]{7})([[:space:]]|$)'
 message=''
-# 作業ツリー(未追跡ファイルを含む)とステージを調べる。
 for source in --untracked --cached; do
   git --no-pager grep "$source" -q -E "$marker" -- ':(top)' ':(top,exclude)node_modules' 2>/dev/null
   status=$?
