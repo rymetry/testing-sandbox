@@ -68,6 +68,27 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | [CONTRIBUTING.md](CONTRIBUTING.md) | ブランチ・コミットメッセージ・PR の進め方 | コントリビュータ |
 | [AGENTS.md](AGENTS.md) | 開発コマンド、契約保護、AI エージェント共通ルール | 開発者・AI エージェント |
 
+## main への直接 push を防ぐ
+
+Git の `pre-push` hook が、`main` への直接 push を止めます。人とエージェントのどちらが push しても動きます。clone ごとに 1 回導入してください。
+
+```bash
+bash .github/scripts/install-pre-push.sh
+```
+
+`pre-push: 有効` と表示されれば導入できています。後から確かめるときは `--check` を付けます。
+
+- 正本は [`.agents/hooks/pre-push`](.agents/hooks/pre-push) です。Git の hooks ディレクトリへコピーするので、同じ clone のどのブランチと worktree でも動きます（worktree ごとに `core.hooksPath` を変えている場合を除く）。
+- 更新先に `main` があれば、通常の更新・強制更新・削除のどれでも、その push 全体を止めます。`remote.<name>.mirror` が有効なリモートへの push も止めます。
+- 既存の `pre-push` や `core.hooksPath` は上書きせず、理由を表示して終了コード 1 を返します。既存の hook と併用するときは、両方に同じ引数と標準入力を渡すよう手動で統合してください。
+- 正本を更新したときは、`git rev-parse --git-path hooks/pre-push` が示す以前のコピーを退避してから、もう一度導入します。
+
+次の push は止められないので、GitHub のブランチ保護も併用します。
+
+- `git push --no-verify` や、実行時に `core.hooksPath` を変えた push（Git がこの hook を呼びません）
+- 明示的な `git push --mirror` による、リモートにしかない `main` の削除（Git が hook に知らせないことがあります）
+- 導入していない clone からの push
+
 ## AI エージェントの設定
 
 ルール・スキル・hook の正本を 1 か所に置き、各エージェントの設定はそれを参照します。
@@ -79,8 +100,8 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | **Codex** | `AGENTS.md` を直接読む | `.agents/skills/` を直接読む | `.codex/hooks.json` |
 | **Antigravity** | `AGENTS.md` を直接読む | `.agents/skills/` を直接読む | `.agents/hooks.json` |
 
-- コマンド実行前の hook はどのエージェントでも `jq` が必要です。`jq` がない環境では `git push` を含むコマンドの実行が停止します。
-- Antigravity に配線しているのはコマンド実行前の検査のみで、コンフリクトマーカーの検出（`stop-verify.sh`）は Claude Code と Codex で動きます。
+- コマンド実行前の hook は、`E2E_TELEMETRY_DISABLED=1` か `DO_NOT_TRACK=1` を付けずに `e2e`・`e2e-web` を直接起動するコマンドを止めます。`bash -c '...'` のように文字列で渡したコマンドの中身は調べません。判定には `jq` が必要で、`jq` がない環境では止めずに通します。
+- 終了時の hook（`stop-verify.sh`）は、未追跡ファイルとステージも含めてコンフリクトマーカーを探し、残っていれば終了を 1 回止めます。次の終了時は警告だけを表示します。Claude Code と Codex で動き、Antigravity には配線していません。
 - スキルを足すときは `.agents/skills/<名前>/SKILL.md` を作り、`.claude/skills/<名前>` に `../../.agents/skills/<名前>` への相対シンボリックリンクを張ります。
 - パッケージ同梱のスキル（`e2e` の `e2e`、`@mizchi/mutator` の `mutator`・`mutation-test-loop`）は `bash .github/scripts/sync-skills.sh` で `.agents/skills/<名前>/` と `.claude/skills/<名前>` に写し、`bash .github/scripts/sync-skills.sh --check` で差分がないことを確かめます。
 

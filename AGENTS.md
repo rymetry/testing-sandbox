@@ -21,6 +21,7 @@
 | UI contract tests | `node --test scripts/ui-contract.test.mjs` | 変更に関係するとき |
 | Skill sync tests | `node --test scripts/sync-skills.test.mjs` | 変更に関係するとき |
 | Hook self-test | `bash .agents/hooks/self-test.sh` | 変更に関係するとき |
+| Pre-push tests | `bash .github/scripts/test-pre-push.sh`（一時的なローカルのリポジトリにだけ push する） | 変更に関係するとき |
 
 ### 追加検証
 
@@ -91,6 +92,7 @@
 ### Git と PR
 
 - `main` へ直接 push しない。変更は PR 経由で反映する。
+- エージェントによる `git push --mirror` などの明示的なミラー送信と、`git push --no-verify` の使用は原則禁止とする。
 - 依頼の範囲外の変更や、依頼者・他のエージェントによる未コミットの変更および進行中の作業を保護する。明示的な指示なく、それらを上書き・破棄・巻き戻ししない。
 - コミットの書き方は [CONTRIBUTING.md](CONTRIBUTING.md) に従う。
 
