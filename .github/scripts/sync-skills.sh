@@ -2,6 +2,8 @@
 # パッケージ同梱のエージェントスキルとライセンス表記を .agents/skills/ へ写す。
 # --check を付けると写さず、ずれがあれば終了コード 1 を返す。
 set -euo pipefail
+# CDPATH があると、cd が移動先を標準出力に書いたり、別の場所へ移動したりする。
+unset CDPATH
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 cd "$(cd "$script_dir/../.." && pwd)"
@@ -126,6 +128,10 @@ validate_layout() {
   split_existing .claude/skills
   links_rest="$missing_rest"
   links="$(cd -P "$existing_dir" && pwd -P)" || fail "$existing_dir を開けません。"
+  # 祖先を / までたどるので、取得した場所が、調べたいディレクトリを指す絶対パスであることを確かめる。
+  if [ "${links#/}" = "$links" ] || [ ! "$links" -ef "$existing_dir" ]; then
+    fail "$existing_dir の場所を確かめられません。"
+  fi
 
   # 大文字と小文字を区別しないボリュームでは、同じ場所でも表記が違うことがある。既にあるディレクトリは実体で比べる。
   if [ -n "$copies_rest" ]; then

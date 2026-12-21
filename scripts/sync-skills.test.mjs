@@ -103,11 +103,13 @@ function withFixture(fn) {
     writeFixtureFile(root, 'node_modules/@mizchi/mutator/skills/mutator/references/config.md', '# config\n');
     writeFixtureFile(root, 'node_modules/@mizchi/mutator/skills/mutation-test-loop/SKILL.md', '# loop skill\n');
 
+    // 終わらなくなったスクリプトでテストごと止まらないよう、時間を区切る。
     const run = (args = [], options = {}) => {
-      const result = spawnSync('bash', [scriptPath, ...args], {
+      const result = spawnSync('bash', [options.script ?? scriptPath, ...args], {
         cwd: options.cwd ?? root,
         encoding: 'utf8',
-        env: { ...process.env, LC_ALL: UTF8_LOCALE },
+        env: { ...process.env, LC_ALL: UTF8_LOCALE, ...options.env },
+        timeout: 60_000,
       });
       if (result.error) throw result.error;
       return result;
@@ -128,7 +130,7 @@ function withFixture(fn) {
 }
 
 // 同期も --check も、写しとリンクを置く場所に何も書かずに拒否することを確かめる。
-function assertLayoutRejected(label, arrange, expectedPattern) {
+function assertLayoutRejected(label, arrange, expectedPattern, envFor = () => ({})) {
   const destinations = (root) => snapshot(root).filter((line) => /^\.(agents|claude)\b/.test(line));
   withFixture(({ root, run }) => {
     arrange(root, run);
@@ -136,7 +138,7 @@ function assertLayoutRejected(label, arrange, expectedPattern) {
     assert.notEqual(before.length, 0, label);
 
     for (const args of [[], ['--check']]) {
-      const result = run(args);
+      const result = run(args, { env: envFor(root) });
       assert.equal(result.status, 1, `expected ${JSON.stringify(args)} to fail for ${label}`);
       assert.match(result.stderr, expectedPattern, label);
       assert.deepEqual(destinations(root), before, label);
@@ -636,6 +638,57 @@ test(
     );
   },
 );
+
+test('syncs and checks the same way when CDPATH is set', () => {
+  for (const script of [undefined, '.github/scripts/sync-skills.sh']) {
+    withFixture(({ root, run }) => {
+      const options = { env: { CDPATH: '.' }, script };
+      // 2 回目の同期と --check は、リンクを置くディレクトリが既にある状態で動く。
+      for (const args of [[], [], ['--check']]) {
+        const result = run(args, options);
+        assert.equal(result.status, 0, `${JSON.stringify(args)}: ${result.stderr}`);
+        assert.equal(result.stderr, '');
+      }
+      for (const skill of ['e2e', 'mutator', 'mutation-test-loop']) {
+        assert.equal(readlinkSync(join(root, '.claude/skills', skill)), `../../.agents/skills/${skill}`);
+        assert.equal(lstatSync(join(root, '.agents/skills', skill)).isDirectory(), true);
+      }
+    });
+  }
+});
+
+test('rejects links landing inside a copy even when CDPATH leads to another directory', () => {
+  assertLayoutRejected(
+    '.claude/skills linking into one copy while CDPATH holds another .claude/skills',
+    (root) => {
+      mkdirSync(join(root, '.agents/skills/mutator'), { recursive: true });
+      mkdirSync(join(root, '.claude'));
+      mkdirSync(join(root, 'neighbor/.claude/skills'), { recursive: true });
+      symlinkSync('../.agents/skills/mutator', join(root, '.claude/skills'));
+    },
+    OVERLAPPING_LAYOUT,
+    (root) => ({ CDPATH: join(root, 'neighbor') }),
+  );
+});
+
+test('stops before writing when a directory does not resolve to its own absolute path', () => {
+  // CDPATH を外す行を消すと、cd が移動先も出力して場所が 2 行になるか、別の .claude/skills へ移動する。
+  for (const cdpathFor of [() => '.', (root) => join(root, 'neighbor')]) {
+    withFixture(({ root, run, rewriteScript }) => {
+      assert.equal(run().status, 0);
+      writeFixtureFile(root, '.agents/skills/e2e/SKILL.md', '# stale e2e\n');
+      mkdirSync(join(root, 'neighbor/.claude/skills'), { recursive: true });
+      rewriteScript('unset CDPATH\n', '');
+
+      for (const args of [[], ['--check']]) {
+        const result = run(args, { env: { CDPATH: cdpathFor(root) } });
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /\.claude\/skills の場所を確かめられません/);
+        assert.equal(readFileSync(join(root, '.agents/skills/e2e/SKILL.md'), 'utf8'), '# stale e2e\n');
+      }
+    });
+  }
+});
 
 test('detects a copied directory replaced by a symlink to the bundled one, then restores it on sync', () => {
   withFixture(({ root, run }) => {
