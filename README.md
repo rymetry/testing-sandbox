@@ -85,7 +85,7 @@ bash .github/scripts/install-pre-push.sh
 
 次の push は止められないので、GitHub のブランチ保護も併用します。
 
-- `git push --no-verify` や、実行時に `core.hooksPath` を変えた push（Git がこの hook を呼びません）
+- `git push --no-verify`、`git send-pack`、実行時に `core.hooksPath` を変えた push（Git がこの hook を呼びません）
 - 明示的な `git push --mirror` による、リモートにしかない `main` の削除（Git が hook に知らせないことがあります）
 - 導入していない clone からの push
 
@@ -100,8 +100,8 @@ bash .github/scripts/install-pre-push.sh
 | **Codex** | `AGENTS.md` を直接読む | `.agents/skills/` を直接読む | `.codex/hooks.json` |
 | **Antigravity** | `AGENTS.md` を直接読む | `.agents/skills/` を直接読む | `.agents/hooks.json` |
 
-- コマンド実行前の hook は、`E2E_TELEMETRY_DISABLED=1` か `DO_NOT_TRACK=1` を付けずに `e2e`・`e2e-web` を直接起動するコマンドを止めます。`bash -c '...'` のように文字列で渡したコマンドの中身は調べません。判定には `jq` が必要で、`jq` がない環境では止めずに通します。
-- 終了時の hook（`stop-verify.sh`）は、未追跡ファイルとステージも含めてコンフリクトマーカーを探し、残っていれば終了を 1 回止めます。次の終了時は警告だけを表示します。Claude Code と Codex で動き、Antigravity には配線していません。
+- コマンド実行前の hook は、`E2E_TELEMETRY_DISABLED=1` か `DO_NOT_TRACK=1` を付けずに `e2e`・`e2e-web` を直接起動するコマンドを止めます。`bash -c 'npx e2e run'` のように、引用符で囲んで別のシェルに渡したコマンドは調べません。判定には `jq` が必要で、`jq` がない環境では止めずに通します。
+- 終了時の hook（`stop-verify.sh`）は、未追跡ファイルとステージも含めてコンフリクトマーカーを探し、残っていれば終了を 1 回止めます。次の終了時は警告だけを表示します。再度の終了かどうかの判定に `jq` を使うので、`jq` がない環境では最初から警告だけになります。Claude Code と Codex で動き、Antigravity には配線していません。
 - スキルを足すときは `.agents/skills/<名前>/SKILL.md` を作り、`.claude/skills/<名前>` に `../../.agents/skills/<名前>` への相対シンボリックリンクを張ります。
 - パッケージ同梱のスキル（`e2e` の `e2e`、`@mizchi/mutator` の `mutator`・`mutation-test-loop`）は `bash .github/scripts/sync-skills.sh` で `.agents/skills/<名前>/` と `.claude/skills/<名前>` に写し、`bash .github/scripts/sync-skills.sh --check` で差分がないことを確かめます。
 

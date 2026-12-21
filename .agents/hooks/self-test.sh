@@ -5,6 +5,10 @@ set -uo pipefail
 hooks_dir="$(cd "$(dirname "$0")" && pwd)"
 failures=0
 
+# 呼び出し元の Git の環境変数を引き継ぐと、外部のリポジトリを変更することがある。
+unset ${!GIT_@}
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
 expect() {
   local label="$1" expected="$2" actual="$3"
   if [ "$expected" = "$actual" ]; then
@@ -74,14 +78,31 @@ expect 'json decision denies an empty command' deny \
 expect 'json decision denies input that is not JSON' deny \
   "$(printf 'not json' | bash "$hooks_dir/pre-tool-use-json-decision.sh" | jq -r .decision)"
 
-# 設定ファイルが指す hook が存在しないと、エージェントは何も知らせずに hook を無効にする。
+# 設定が hook を呼ぶ書き方を間違えると、エージェントは何も知らせずに hook を無効にする。
 repository_root="$(cd "$hooks_dir/../.." && pwd)"
-for config in .claude/settings.json .codex/hooks.json .agents/hooks.json; do
-  referenced_scripts="$(grep -o '\.[A-Za-z]*/hooks/[A-Za-z0-9_-]*\.sh' "$repository_root/$config" | sort -u)"
-  expect "$config refers to a hook script" yes "$([ -n "$referenced_scripts" ] && echo yes || echo no)"
-  for script in $referenced_scripts; do
-    expect "$config: $script exists" yes "$([ -f "$repository_root/$script" ] && echo yes || echo no)"
-  done
+expect_hook() {
+  local config="$1" group="$2" event="$3" matcher="$4" root="$5" script="$6"
+  local command="/usr/bin/env bash \"$root/.agents/hooks/$script\""
+  expect "$config $event runs $script" yes "$(
+    jq -e --arg group "$group" --arg event "$event" --arg matcher "$matcher" --arg command "$command" '
+      any(.[$group][$event][];
+        (.matcher // "") == $matcher and any(.hooks[]; .type == "command" and .command == $command))
+    ' "$repository_root/$config" >/dev/null && echo yes || echo no
+  )"
+}
+
+git_root='$(git rev-parse --show-toplevel)'
+expect_hook .claude/settings.json hooks PreToolUse '^Bash$' '$CLAUDE_PROJECT_DIR' pre-tool-use-policy.sh
+expect_hook .claude/settings.json hooks Stop '' '$CLAUDE_PROJECT_DIR' stop-verify.sh
+expect_hook .codex/hooks.json hooks PreToolUse '^Bash$' "$git_root" pre-tool-use-policy.sh
+expect_hook .codex/hooks.json hooks Stop '' "$git_root" stop-verify.sh
+expect_hook .agents/hooks.json command-policy PreToolUse run_command "$git_root" pre-tool-use-json-decision.sh
+
+# スキルの正本はどれも Claude Code で読めること。
+for source_file in "$repository_root"/.agents/skills/*/SKILL.md; do
+  skill="$(basename "$(dirname "$source_file")")"
+  expect ".claude/skills/$skill target" "../../.agents/skills/$skill" \
+    "$(readlink "$repository_root/.claude/skills/$skill")"
 done
 
 # e2e / e2e-web CLI を直接実行するときはテレメトリ抑止が必須。npm run test:e2e* や引用・heredoc 内の文言は通す。
@@ -137,7 +158,9 @@ expect_telemetry_both allow $'cat <<\'EOF\'\nnpx e2e run tests/e2e/todos.e2e.ts:
 expect_telemetry_both allow 'rg "npx e2e" AGENTS.md'
 expect_telemetry_both allow 'ls tests/e2e'
 expect_telemetry_both allow 'echo ok # npx e2e run'
-expect_telemetry_both deny $'npx \\\n  e2e run'
+expect_telemetry_both deny $'npx \\\n  @e2e-dev/web install chromium'
+expect_telemetry_both allow $'E2E_TELEMETRY_DISABLED=1 \\\n  npx e2e run'
+expect_telemetry_both deny $'npm run build && \nnpx e2e run'
 
 expect 'json decision passes on the reason for a denial' \
   "$(jq -cn --arg reason "$telemetry_blocked_reason" '{decision: "deny", reason: $reason}')" \
@@ -215,9 +238,15 @@ printf 'Title\n=======\n' > "$repository/heading.md"
 expect 'stop-verify ignores an untracked heading underline' '0||' "$(run_stop "$first_stop")"
 git -C "$repository" add heading.md
 expect 'stop-verify ignores a staged heading underline' '0||' "$(run_stop "$first_stop")"
-git -C "$repository" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false \
-  -c core.hooksPath=/dev/null commit -q -m heading
+git -C "$repository" -c user.name=test -c user.email=test@example.com commit -q -m heading
 expect 'stop-verify ignores a tracked heading underline' '0||' "$(run_stop "$first_stop")"
+
+git -C "$repository" config submodule.recurse true
+expect 'stop-verify passes with submodule.recurse' '0||' "$(run_stop "$first_stop")"
+printf '<<<<<<< HEAD\n' > "$repository/untracked.txt"
+expect 'stop-verify blocks markers with submodule.recurse' "2||$unresolved" "$(run_stop "$first_stop")"
+rm "$repository/untracked.txt"
+git -C "$repository" config --unset submodule.recurse
 
 printf 'invalid\n' > "$sandbox/bad-index"
 expect 'stop-verify reports an unreadable index' "2||$check_failed" \

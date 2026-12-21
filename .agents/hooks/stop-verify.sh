@@ -5,8 +5,9 @@ set -uo pipefail
 # ======= は Markdown の見出し下線にもなるので、単独では数えない。
 marker='^(<{7}|>{7}|[|]{7})([[:space:]]|$)'
 message=''
+# submodule.recurse が有効だと、git grep は --untracked を受け付けない。
 for source in --untracked --cached; do
-  git --no-pager grep "$source" -q -E "$marker" -- ':(top)' ':(top,exclude)node_modules' 2>/dev/null
+  git --no-pager grep --no-recurse-submodules "$source" -q -E "$marker" -- ':(top)' ':(top,exclude)node_modules' 2>/dev/null
   status=$?
   case "$status" in
     0) message='コンフリクトマーカーが残っています。作業範囲外なら変更せず、未解決と報告してください。' ;;
