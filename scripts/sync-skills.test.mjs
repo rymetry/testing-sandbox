@@ -45,6 +45,14 @@ function writeFixtureFile(root, relPath, content) {
   return absPath;
 }
 
+function listFiles(dir, prefix = '') {
+  return readdirSync(dir, { withFileTypes: true })
+    .flatMap((entry) =>
+      entry.isDirectory() ? listFiles(join(dir, entry.name), `${prefix}${entry.name}/`) : [`${prefix}${entry.name}`],
+    )
+    .sort();
+}
+
 function withFixture(fn) {
   const root = mkdtempSync(join(tmpdir(), 'sync-skills-test-'));
   try {
@@ -105,6 +113,10 @@ test('syncs bundled skills of every package with its own license files, creates 
       readlinkSync(join(root, '.claude/skills/mutation-test-loop')),
       '../../.agents/skills/mutation-test-loop',
     );
+
+    assert.deepEqual(listFiles(join(root, '.agents/skills/e2e')), ['LICENSE', 'NOTICE', 'SKILL.md', 'references/guide.md']);
+    assert.deepEqual(listFiles(join(root, '.agents/skills/mutator')), ['LICENSE', 'SKILL.md', 'references/config.md']);
+    assert.deepEqual(listFiles(join(root, '.agents/skills/mutation-test-loop')), ['LICENSE', 'SKILL.md']);
 
     const checkResult = run(['--check'], { cwd: nestedCwd });
     assert.equal(checkResult.status, 0, checkResult.stderr);
@@ -362,14 +374,57 @@ test('rejects missing prerequisites or missing bundled skills of any package', (
 });
 
 test('writes no skill of any package when a later package is invalid', () => {
-  withFixture(({ root, run }) => {
-    rmSync(join(root, 'node_modules/@mizchi/mutator/LICENSE'));
+  const laterPackage = 'node_modules/@mizchi/mutator';
+  for (const [label, breakPackage, expectedPattern] of [
+    [
+      'missing license file',
+      (root) => rmSync(join(root, laterPackage, 'LICENSE')),
+      /node_modules\/@mizchi\/mutator\/LICENSE がありません/,
+    ],
+    [
+      'license file colliding with one bundled in a skill',
+      (root) => writeFixtureFile(root, `${laterPackage}/skills/mutation-test-loop/LICENSE`, 'bundled root collision\n'),
+      /mutation-test-loop\/LICENSE.*既に存在します/,
+    ],
+    [
+      'unlisted skill',
+      (root) => writeFixtureFile(root, `${laterPackage}/skills/extra-skill/SKILL.md`, '# extra\n'),
+      /一覧にないスキル extra-skill/,
+    ],
+    [
+      'listed skill no longer bundled',
+      (root) => rmSync(join(root, laterPackage, 'skills/mutation-test-loop'), { recursive: true }),
+      /mutation-test-loop が node_modules\/@mizchi\/mutator に同梱されていません/,
+    ],
+  ]) {
+    withFixture(({ root, run }) => {
+      breakPackage(root);
 
-    const sync = run();
-    assert.equal(sync.status, 1);
-    assert.match(sync.stderr, /node_modules\/@mizchi\/mutator\/LICENSE がありません/);
-    assert.equal(existsSync(join(root, '.agents')), false);
-    assert.equal(existsSync(join(root, '.claude')), false);
+      const sync = run();
+      assert.equal(sync.status, 1, `expected sync to fail for ${label}`);
+      assert.match(sync.stderr, expectedPattern);
+      assert.equal(existsSync(join(root, '.agents')), false, `expected no copy for ${label}`);
+      assert.equal(existsSync(join(root, '.claude')), false, `expected no link for ${label}`);
+    });
+  }
+});
+
+test('rejects a skill name listed for more than one package without writing files', () => {
+  withFixture(({ root, run }) => {
+    const scriptPath = join(root, '.github/scripts/sync-skills.sh');
+    const script = readFileSync(scriptPath, 'utf8');
+    const scriptListingSkillTwice = script.replace("'mutator mutation-test-loop'", "'mutator mutation-test-loop e2e'");
+    assert.notEqual(scriptListingSkillTwice, script);
+    writeFileSync(scriptPath, scriptListingSkillTwice, 'utf8');
+    writeFixtureFile(root, 'node_modules/@mizchi/mutator/skills/e2e/SKILL.md', '# e2e skill of another package\n');
+
+    for (const args of [[], ['--check']]) {
+      const result = run(args);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /スキル e2e を写す設定が重複しています/);
+      assert.equal(existsSync(join(root, '.agents')), false);
+      assert.equal(existsSync(join(root, '.claude')), false);
+    }
   });
 });
 

@@ -38,6 +38,8 @@ else
   fail "引数は --check だけを受け付けます: $*"
 fi
 
+skills_seen=''
+
 validate_package() {
   local package="$1" notices="$2" skills_to_sync="$3" skills_to_skip="$4"
   local notice entry name skill bundled
@@ -63,6 +65,11 @@ validate_package() {
   done
 
   for skill in $skills_to_sync; do
+    # 写し先は名前ごとに 1 つなので、同じ名前を 2 度写すと後のものが前の写しに混ざる。
+    case " $skills_seen " in
+      *" $skill "*) fail "スキル $skill を写す設定が重複しています（$package）。このスクリプトの一覧を直してください。" ;;
+    esac
+    skills_seen="$skills_seen $skill"
     bundled="$package/skills/$skill"
     if [ ! -d "$bundled" ] || [ -L "$bundled" ]; then
       fail "$skill が $package に同梱されていません。名前の変更か削除を確認し、写しとこの一覧を直してください。"
