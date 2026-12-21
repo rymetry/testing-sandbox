@@ -519,6 +519,81 @@ test('leaves every copy untouched when a later skill cannot be synced', () => {
   }
 });
 
+test('rejects a layout whose links would land inside the copies, without writing files', () => {
+  const aliased = /\.claude\/skills が、写しを置く \.agents\/skills と同じ場所か、その中にあります/;
+  const cases = [
+    [
+      '.claude/skills linking to .agents/skills',
+      (root) => {
+        mkdirSync(join(root, '.agents/skills'), { recursive: true });
+        mkdirSync(join(root, '.claude'));
+        symlinkSync('../.agents/skills', join(root, '.claude/skills'));
+      },
+      aliased,
+    ],
+    [
+      '.claude linking to .agents before any skill directory exists',
+      (root) => {
+        mkdirSync(join(root, '.agents'));
+        symlinkSync('.agents', join(root, '.claude'));
+      },
+      aliased,
+    ],
+    [
+      '.claude/skills linking into one copy',
+      (root) => {
+        mkdirSync(join(root, '.agents/skills/e2e'), { recursive: true });
+        mkdirSync(join(root, '.claude'));
+        symlinkSync('../.agents/skills/e2e', join(root, '.claude/skills'));
+      },
+      aliased,
+    ],
+    [
+      '.claude/skills being a regular file',
+      (root) => writeFixtureFile(root, '.claude/skills', 'regular file instead of directory\n'),
+      /\.claude\/skills がディレクトリではありません/,
+    ],
+    [
+      '.claude/skills replaced by a link to .agents/skills after a sync',
+      (root, run) => {
+        assert.equal(run().status, 0);
+        writeFixtureFile(root, '.agents/skills/e2e/SKILL.md', '# stale e2e\n');
+        rmSync(join(root, '.claude/skills'), { recursive: true });
+        symlinkSync('../.agents/skills', join(root, '.claude/skills'));
+      },
+      aliased,
+    ],
+  ];
+
+  // リンクはたどらずに、パスごとの種類と中身を写し取る。
+  const snapshot = (dir, prefix = '') =>
+    readdirSync(dir, { withFileTypes: true })
+      .flatMap((entry) => {
+        const absPath = join(dir, entry.name);
+        const relPath = `${prefix}${entry.name}`;
+        if (entry.isSymbolicLink()) return [`${relPath} -> ${readlinkSync(absPath)}`];
+        if (entry.isDirectory()) return [`${relPath}/`, ...snapshot(absPath, `${relPath}/`)];
+        return [`${relPath}: ${readFileSync(absPath, 'utf8')}`];
+      })
+      .sort();
+  const destinations = (root) => snapshot(root).filter((line) => /^\.(agents|claude)\b/.test(line));
+
+  for (const [label, arrange, expectedPattern] of cases) {
+    withFixture(({ root, run }) => {
+      arrange(root, run);
+      const before = destinations(root);
+      assert.notEqual(before.length, 0, label);
+
+      for (const args of [[], ['--check']]) {
+        const result = run(args);
+        assert.equal(result.status, 1, `expected ${JSON.stringify(args)} to fail for ${label}`);
+        assert.match(result.stderr, expectedPattern, label);
+        assert.deepEqual(destinations(root), before, label);
+      }
+    });
+  }
+});
+
 test('detects a copied directory replaced by a symlink to the bundled one, then restores it on sync', () => {
   withFixture(({ root, run }) => {
     assert.equal(run().status, 0);

@@ -100,6 +100,33 @@ validate_package() {
   done
 }
 
+# まだないディレクトリも含めて、リンクをたどった先の場所を返す。
+physical_path() {
+  local path="$1" rest=''
+  while [ ! -d "$path" ]; do
+    rest="/$(basename "$path")$rest"
+    path="$(dirname "$path")"
+  done
+  echo "$(cd -P "$path" && pwd -P)$rest"
+}
+
+# リンクを置く場所が写しを置く場所と重なると、写したディレクトリの中にリンクができる。
+validate_layout() {
+  local dir copies links
+
+  for dir in .agents .agents/skills .claude .claude/skills; do
+    if { [ -e "$dir" ] || [ -L "$dir" ]; } && [ ! -d "$dir" ]; then
+      fail "$dir がディレクトリではありません。"
+    fi
+  done
+
+  copies="$(physical_path .agents/skills)"
+  links="$(physical_path .claude/skills)"
+  case "$links/" in
+    "$copies/"*) fail "リンクを置く .claude/skills が、写しを置く .agents/skills と同じ場所か、その中にあります。" ;;
+  esac
+}
+
 validate_destination() {
   local skills_to_sync="$3"
   local skill copy link link_target
@@ -117,7 +144,7 @@ validate_destination() {
       fail "$copy がディレクトリではありません。"
     fi
 
-    # 写すときは、何もない場所にだけリンクを作る。ディレクトリがある場所に作ると、その中にリンクができる。
+    # 写すときは、何もない場所にだけリンクを作る。
     if "$check_only" || [ -e "$link" ] || [ -L "$link" ]; then
       if [ "$(readlink "$link" 2>/dev/null || true)" != "$link_target" ]; then
         fail "$link が $link_target へのシンボリックリンクではありません。"
@@ -143,11 +170,12 @@ stage_package() {
 
 apply_package() {
   local skills_to_sync="$3"
-  local skill copy link stage
+  local skill copy link link_target stage
 
   for skill in $skills_to_sync; do
     copy=".agents/skills/$skill"
     link=".claude/skills/$skill"
+    link_target="../../.agents/skills/$skill"
     stage="$stage_root/$skill"
 
     if "$check_only"; then
@@ -161,13 +189,20 @@ apply_package() {
       # サイズと更新時刻が同じで中身だけ違う写しも直すため、中身で比べる。
       rsync -ac --delete "$stage/" "$copy/"
       mkdir -p "$(dirname "$link")"
-      [ -L "$link" ] || ln -s "../../.agents/skills/$skill" "$link"
+      if [ ! -L "$link" ]; then
+        # 事前の検査の後にここへ何かができていたら、その中にリンクを作らずに止める。
+        if [ -e "$link" ]; then
+          fail "$link が $link_target へのシンボリックリンクではありません。"
+        fi
+        ln -s "$link_target" "$link"
+      fi
     fi
   done
 }
 
 # パッケージと写し先の不備をすべて確かめ、全スキルの写す内容を用意してから、写し始める。
 each_package validate_package
+validate_layout
 each_package validate_destination
 stage_root="$(mktemp -d)"
 each_package stage_package
