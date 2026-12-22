@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# cd が移動先を出力し、root に混ざるのを防ぐ。
+unset CDPATH
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # 呼び出し元の Git の環境変数を引き継ぐと、外部のリポジトリを変更することがある。
 unset ${!GIT_@}
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
+# 利用者の既定の ignore ファイル（git/ignore）を読ませない。
+export XDG_CONFIG_HOME="$tmp"
 export GIT_AUTHOR_NAME=Tester GIT_AUTHOR_EMAIL=test@example.org
 export GIT_COMMITTER_NAME=Tester GIT_COMMITTER_EMAIL=test@example.org
 remote="$tmp/remote.git"
@@ -77,7 +81,8 @@ old=$(git rev-parse HEAD)
 mkdir -p .agents/hooks .github/scripts
 cp "$root/$source_hook" "$source_hook"
 cp "$root/$installer" "$installer"
-git add .agents .github
+cp "$root/.gitattributes" .
+git add .agents .github .gitattributes
 git commit -qm 'publish release'
 release=$(git rev-parse HEAD)
 
@@ -170,7 +175,7 @@ for scenario in existing custom; do
   cp "$tmp/recorder" "$hook"
   chmod +x "$hook"
   inactive "$reason"
-  grep -q '手動' "$tmp/log" && grep -q '標準入力' "$tmp/log" || fail "manual instructions: $scenario"
+  grep -q '手動' "$tmp/log" && grep -q '引数.*標準入力' "$tmp/log" || fail "manual instructions: $scenario"
   inactive "$reason" --check
   cmp "$tmp/recorder" "$hook"
   : >"$record"
@@ -209,6 +214,24 @@ chmod +x "$tmp/bin/mkdir"
 rm "$tmp/bin/git"
 PATH="$tmp/bin:$PATH" inactive '作成できません'
 [[ -L .git/hooks && -z "$(ls -A "$shared")" ]] || fail 'installed through hooks link'
+
+# 相対パスの GIT_DIR でも、外側のリポジトリではなく対象に導入する。
+git init -q "$tmp/parent"
+git clone -q "$tmp/clone" "$tmp/parent/nested"
+cd "$tmp/parent/nested/.github"
+for work_tree in .. "$tmp/parent/nested"; do
+  GIT_DIR=../.git GIT_WORK_TREE="$work_tree" bash scripts/install-pre-push.sh
+  GIT_DIR=../.git GIT_WORK_TREE="$work_tree" bash scripts/install-pre-push.sh --check
+  [[ -x ../.git/hooks/pre-push && ! -e ../../.git/hooks/pre-push ]] || fail 'installed in the enclosing repository'
+  rm ../.git/hooks/pre-push
+done
+
+# 改行を CRLF に変える設定の clone でも導入できる。
+git clone -q -c core.autocrlf=true "$tmp/clone" "$tmp/crlf"
+cd "$tmp/crlf"
+bash "$installer"
+git remote set-url origin "$remote"
+reject main --force origin "$base:$main"
 
 # 末尾の改行だけが異なる clone が隣にあっても、対象の clone に導入する。
 git clone -q "$tmp/clone" "$tmp/clone"$'\n'

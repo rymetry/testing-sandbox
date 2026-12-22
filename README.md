@@ -79,8 +79,8 @@ bash .github/scripts/install-pre-push.sh
 `pre-push: 有効` と表示されれば導入できています。後から確かめるときは `--check` を付けます。
 
 - 正本は [`.agents/hooks/pre-push`](.agents/hooks/pre-push) です。Git の hooks ディレクトリへコピーするので、同じ clone のどのブランチと worktree でも動きます（worktree ごとに `core.hooksPath` を変えている場合を除く）。
-- 更新先に `main` があれば、通常の更新・強制更新・削除のどれでも、その push 全体を止めます。`remote.<name>.mirror` が有効なリモートへの push も止めます。
-- 既存の `pre-push` や `core.hooksPath` は上書きせず、理由を表示して終了コード 1 を返します。既存の hook と併用するときは、両方に同じ引数と標準入力を渡すよう手動で統合してください。
+- 更新先に `main` があれば、通常の更新・強制更新・削除のどれでも、その送信先への push 全体を止めます（`pushurl` が複数あれば、送信先ごとに判定します）。`remote.<name>.mirror` が有効なリモートへの push も止めます。
+- 既存の `pre-push` や `core.hooksPath` は上書きせず、理由を表示して終了コード 1 を返します。既存の hook と併用するときは、両方に同じ引数（`"$@"`）と標準入力を渡し、どちらかが失敗したら push を止めるよう手動で統合してください。`core.hooksPath` の指定先をほかのリポジトリと共有しているなら、このリポジトリのときだけ呼び出します。そうしないと、ほかのリポジトリの `main` への push も止まります。
 - 正本を更新したときは、`git rev-parse --git-path hooks/pre-push` が示す以前のコピーを退避してから、もう一度導入します。
 
 次の push は止められないので、GitHub のブランチ保護も併用します。
