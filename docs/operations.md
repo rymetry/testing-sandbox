@@ -9,12 +9,12 @@
 アプリは Cloudflare Worker 1 つです。静的アセットと、Worker が処理する `/api/*` と `/health`、状態を持つ Durable Objects（SQLite 型、Workers Free プランで利用可能）で構成されています。
 
 ```bash
-CF_SEND_TELEMETRY=false npx cf cli telemetry disable   # マシンごとに 1 回だけ
+CF_SEND_TELEMETRY=false npx cf cli telemetry disable   # 1 回だけ（別のマシンではもう一度）
 npx cf auth login                                      # 1 回だけ
 npm run deploy                                         # → https://testing-sandbox.rymetry.workers.dev
 ```
 
-Worker の設定は `cloudflare.config.ts` に書きます。`npm run build`（`vite build`）が成果物を Build Output（`.cloudflare/output/v1/`）に書き出し、`cf deploy --prebuilt` がそれをそのままデプロイします。Cloudflare の CLI（`cf`）は、匿名の利用状況を既定で外部へ送ります。上の `telemetry disable` はこれを止める設定をマシンに保存するので、以後は `cf` を直接実行しても送りません。設定のない環境でも送らないよう、`npm run deploy`・PR CI・Workers Builds では `CF_SEND_TELEMETRY=false` も付けています。
+Worker の設定は `cloudflare.config.ts` に書きます。`npm run build`（`vite build`）が成果物を Build Output（`.cloudflare/output/v1/`）に書き出し、`cf deploy --prebuilt` がそれをそのままデプロイします。Cloudflare の CLI（`cf`）は、匿名の利用状況を既定で外部へ送ります。上の `telemetry disable` を実行すると、そのマシンで同じユーザーが使う `cf` は、ほかのプロジェクトも含めて送らなくなります（`wrangler` の設定には影響しません）。送信を再開するときは `npx cf cli telemetry enable` を実行します。設定のない環境でも送らないよう、`npm run deploy`・PR CI・Workers Builds では `CF_SEND_TELEMETRY=false` も付けています。
 
 ### 自動デプロイ（Cloudflare Workers Builds）
 
