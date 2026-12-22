@@ -75,4 +75,4 @@ Cloudflare Workers Builds の非本番ブランチのプレビュービルドは
 
 ### マージ後の本番自動デプロイ
 
-Dependabot の PR が `main` にマージされると、`main` への push イベントを契機に Cloudflare Workers Builds が自動で本番ビルド・デプロイを実行します（追加の PAT やシークレットは不要です）。ビルドやデプロイが失敗した場合は、Cloudflare ダッシュボードから再実行してください。
+Dependabot の PR が `main` にマージされると、`main` への push イベントを契機に Cloudflare Workers Builds が自動で本番ビルド・デプロイを実行します（追加の PAT やシークレットは不要です）。一時的な障害で失敗した場合は、Cloudflare ダッシュボードから再実行してください。`cf deploy` が競合やトラフィックの分割で止まった場合は、再実行しても同じエラーになるので、「自動デプロイ」の手順で復旧します。
