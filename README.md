@@ -20,19 +20,34 @@ npm install
 npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がどちらもローカルで動く）
 ```
 
+ローカルのデータは `.cloudflare/state` に保存します（以前の `.wrangler/state` は引き継ぎません）。
+
 その他のスクリプト:
 
 | スクリプト | 内容 |
 | --- | --- |
-| `npm run build` | クライアントと Worker を `dist/` にビルド |
+| `npm run build` | クライアントと Worker を Build Output（`.cloudflare/output/v1/`）にビルド |
 | `npm run preview` | 本番ビルドをローカルの 3000 番で配信 |
 | `npm run typecheck` | `src/`（ブラウザ）、`worker/`（Workers ランタイム）、`tests/` を型チェック |
 | `npm test` | Vitest のテスト（`tests/unit/`、`tests/integration/`）を実行 |
 | `npm run test:coverage` | Unit をカバレッジ付き（`coverage/`）、続けて Integration を実行 |
 | `npm run test:e2e` | ビルド成果物を空きポート（`127.0.0.1`）で配信し、`tests/e2e/` を Chromium で実行（初回は `npx e2e-web install chromium` が必要。結果は `.e2e/`） |
-| `npm run test:e2e:run` | ビルド済みの `dist/` に対してテレメトリ抑止付きで `e2e run` を実行（単体テスト・デバッグ用。引数は `--` の後ろに渡す） |
+| `npm run test:e2e:run` | ビルド済みの成果物に対してテレメトリ抑止付きで `e2e run` を実行（単体テスト・デバッグ用。引数は `--` の後ろに渡す） |
 | `npx mutator --since origin/main` | `main` との差分（変えたコードと、変えた Unit テストのファイルが届くコード）に変異を入れ、Unit（`tests/unit/`）が検出するかを確認（結果は標準出力。キャッシュは `.mutator/`） |
-| `npm run deploy` | ビルドして Cloudflare Workers にデプロイ（初回のみ `npx wrangler login` が必要。詳細は [docs/operations.md](docs/operations.md)） |
+| `npm run deploy` | ビルドして Cloudflare Workers にデプロイ（初回のみ `CF_SEND_TELEMETRY=false npx cf auth login` が必要。詳細は [docs/operations.md](docs/operations.md)） |
+
+### メールの送信先（`EMAIL_API_URL`）
+
+`/practice/email` の送信先は、ローカルで起動するときに `EMAIL_API_URL` で指定します。次の順に探し、どこにもなければ送信は無効です。
+
+1. 起動時の環境変数（空にすると、ファイルの値も使わず送信を無効にする）
+2. `.dev.vars.<mode>`、このファイルがなければ `.dev.vars`
+3. `.env.<mode>.local`、`.env.<mode>`、`.env.local`、`.env`（2 のファイルが 1 つでもあれば、送信先には使わない）
+
+`<mode>` は、`npm run dev` では起動時の mode（既定は `development`）、`npm run preview` ではビルド時の mode（既定は `production`）です。ファイルの値は、どちらも起動時に読みます（起動中の変更は、`npm run dev` だけが反映します）。これらのファイルは Git の対象外です。
+
+- `.env` 系のファイルを送信先に使わせたくないときは、空の `.dev.vars` を置きます。`CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false` は効きません。
+- `.env` 系のファイルに書いた `${変数}` は、起動元に同じ名前の環境変数があると、その値に置き換わります。送信先を固定するときは、URL を直接書きます。
 
 ## テストスイートから使う
 

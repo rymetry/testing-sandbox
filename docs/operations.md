@@ -9,19 +9,35 @@
 アプリは Cloudflare Worker 1 つです。静的アセットと、Worker が処理する `/api/*` と `/health`、状態を持つ Durable Objects（SQLite 型、Workers Free プランで利用可能）で構成されています。
 
 ```bash
-npx wrangler login      # 1 回だけ
-npm run deploy          # → https://testing-sandbox.rymetry.workers.dev
+CF_SEND_TELEMETRY=false npx cf auth login   # 1 回だけ
+npm run deploy                              # → https://testing-sandbox.rymetry.workers.dev
 ```
+
+Worker の設定は `cloudflare.config.ts` に書きます。`npm run build`（`vite build`）が成果物を Build Output（`.cloudflare/output/v1/`）に書き出し、`cf deploy --prebuilt` がそれをそのままデプロイします。Cloudflare の CLI（`cf`）は匿名の利用状況を既定で外部へ送るので、直接実行するときは `CF_SEND_TELEMETRY=false` を付けます（`npm run deploy` と PR CI では付けています）。
 
 ### 自動デプロイ（Cloudflare Workers Builds）
 
-本番デプロイは Cloudflare Workers Builds（Git 連携）で行います。`main` ブランチを連携し、ビルドコマンドに `npm run build`、デプロイコマンドに `npx wrangler deploy` を設定しておくことで、`main` への push 時に自動でビルドと本番デプロイが実行されます。GitHub Actions のデプロイ用ワークフローや、GitHub Secrets への `CLOUDFLARE_API_TOKEN` 設定は不要です。
+本番デプロイは Cloudflare Workers Builds（Git 連携）で行います。`main` ブランチを連携し、ビルドコマンドに `npm run build`、デプロイコマンドに `CF_SEND_TELEMETRY=false npx cf deploy --prebuilt` を設定しておくことで、`main` への push 時に自動でビルドと本番デプロイが実行されます。GitHub Actions のデプロイ用ワークフローや、GitHub Secrets への `CLOUDFLARE_API_TOKEN` 設定は不要です。
+
+次の場合、`cf deploy` は本番を更新せずにエラーで止まり、本番は前の版のまま残ります。
+
+- Worker を最後に変更したのがダッシュボードで、その設定と `cloudflare.config.ts` の競合を `cf` が見つけたとき（`Aborting the upload operation because of conflicts.`）
+- Worker を最後に変更したのが API だったとき（同じメッセージ）
+- 段階的デプロイで、複数の版にトラフィックを分けているとき（`Deploy cancelled. The active traffic split is unchanged.`）
+
+ビルドログにこのエラーが出たら、手元の端末で `npm run deploy` を実行します。端末では止まらずに確認（既定は No）が出るので、上書きしてよい変更なら Yes を選びます。競合の確認で No を選ぶと、`Deploy complete` と表示されますが、本番は更新されていません。
+
+ダッシュボードでコードだけを直した場合は、`cf deploy` が止まらず、次の自動デプロイで上書きされることがあります。ダッシュボードで緊急の修正をしたら、次に `main` へマージする前に、同じ修正を Git に反映してください。
+
+Durable Objects のクラスは `cloudflare.config.ts` の `worker.exports` で宣言しています。`exports` で一度デプロイした Worker は、以前の `migrations`（`wrangler.jsonc`）の設定ではデプロイできません。本番を前の動作に戻すときは、`cloudflare.config.ts` を残したまま、戻したい変更だけを revert します。
 
 ### PR プレビューの方針
 
 Cloudflare Workers Builds の非本番ブランチのプレビュービルドは**無効**にしています。プレビュービルドは依存のインストールスクリプトとビルドを、デプロイ用の API トークンがある Cloudflare 側の環境で実行します。Dependabot のブランチでは自動マージの検証より前に未検証の依存コードがそこで動きますが、Workers Builds の設定では `dependabot/*` ブランチだけを対象から外せないためです。PR の変更を画面で確かめるときは、ブランチを手元に取り込んで `npm run dev` で確認します。
 
-再び有効にする場合は、Workers Builds の「プレビューのベース」で「プレビューブランチのビルド」をオンにします（ビルドコマンド `npm run build`、プレビューコマンド `npx wrangler preview`）。`main` 以外のブランチへの push ごとに隔離されたプレビュー環境がデプロイされ、PR に Preview URL が投稿されます。`wrangler.jsonc` の `previews` ブロックにより専用の `SessionDO` Durable Object namespace が自動作成されるため、本番 URL や本番データには影響しません。
+いまの設定のままでは、プレビューを有効にできません。`cloudflare.config.ts` の `SESSIONS` は Worker 名を指定した Durable Object binding で、プレビューでもデプロイ済みの Worker（本番）の `SessionDO` namespace を指すためです。プレビューが本番のデータにつながらないよう、`cloudflare.config.ts` はプレビュー用のビルド（`cf previews deploy`）をエラーで止めています。
+
+再び有効にする場合は、先に Worker が `SessionDO` を `ctx.exports` 経由で呼ぶように変えて（プレビューごとに専用の namespace になります）、`cloudflare.config.ts` のエラーを外します。そのうえで、Workers Builds の「プレビューのベース」で「プレビューブランチのビルド」をオンにします（プレビューコマンド `CF_SEND_TELEMETRY=false npx cf previews deploy`）。
 
 > 有効にする前に、Workers Builds で `dependabot/*` ブランチを除外できるようになっているか確認してください。Preview URL はデフォルトで公開アクセス可能なので、制限したい場合は Cloudflare Access で保護します。
 
@@ -49,14 +65,14 @@ Cloudflare Workers Builds の非本番ブランチのプレビュービルドは
 - **cooldown:** `.github/dependabot.yml` の `cooldown` により、公開から 3 日未満の直接依存の版では PR を作りません（バージョン更新のみで、セキュリティ更新には効きません。推移的依存の公開日も照合しません）。
 - **禁止条件と手動レビュー対象:** peer 依存だけのリンクや他の直接依存への越境（他の直接依存そのもののエントリーや、そこからしか辿れないパッケージの変更）は許可せず、スクリプト・設定の変更、組以外の複数パッケージの同時更新、メジャーや事前リリースへの直接更新は手動レビューです。
 - **グループ化と peer 依存の実態:** `vitest` と e2e の組、React 系（`react` / `react-dom` / `@types/react` / `@types/react-dom`）は、peer 依存の不整合を防ぐため `.github/dependabot.yml` でグループ化しています（React 系は手動レビュー）。`vitest` と `@vitest/coverage-v8` は互いを完全一致の peer で要求し、`@e2e-dev/web` は `e2e` が完全一致で入れる `@e2e-dev/core` を範囲指定の peer（現在は `>=0.25.1 <1`）で要求します。組の片方だけの PR も判定の対象ですが、`vitest` と `@vitest/coverage-v8` は完全一致の peer で結ばれているため、片方だけ上げると `npm ci` が失敗して CI で止まります。
-- **共有推移的パッケージの扱い:** 更新対象から辿れる推移的パッケージは、もう一方の組や `vite`・`wrangler` などほかの直接依存と共有していても置き換えられ、自動マージの対象になります（現在のロックでは、2 つの組が `chai`・`@vitest/spy` など 8 件を、`vitest` の組が `vite` と `fdir`・`picomatch`・`source-map-js`・`tinyglobby` を、`e2e` が `vite` と `picocolors` を、両方の組が `wrangler`・`@cloudflare/vite-plugin`・`@mizchi/mutator` と `@jridgewell/resolve-uri`・`@jridgewell/sourcemap-codec` を、`vitest` の組が `@mizchi/mutator` と `magic-string` を、`e2e` の組が `@mizchi/mutator` と `get-tsconfig`・`resolve-pkg-maps` を共有しています）。ほかの直接依存について確かめるのは完全一致のピンと必須依存の有無だけで、範囲指定を満たすかは確かめないため、テスト依存の更新で `vite` やもう一方の組の依存ツリーが変わることがあります。
+- **共有推移的パッケージの扱い:** 更新対象から辿れる推移的パッケージは、もう一方の組や `vite`・`wrangler` などほかの直接依存と共有していても置き換えられ、自動マージの対象になります（現在のロックでは、2 つの組が `chai`・`@vitest/spy` など 8 件を、`vitest` の組が `vite` と `fdir`・`picomatch`・`source-map-js`・`tinyglobby` を、`e2e` が `vite` と `picocolors` を、両方の組が `wrangler`・`@cloudflare/vite-plugin`・`cf`・`@mizchi/mutator` と `@jridgewell/resolve-uri`・`@jridgewell/sourcemap-codec` を、`vitest` の組が `@mizchi/mutator` と `magic-string` を、`e2e` の組が `@mizchi/mutator` と `get-tsconfig`・`resolve-pkg-maps` を共有しています）。ほかの直接依存について確かめるのは完全一致のピンと必須依存の有無だけで、範囲指定を満たすかは確かめないため、テスト依存の更新で `vite` やもう一方の組の依存ツリーが変わることがあります。
 - **GitHub Actions の更新:** GitHub Actions の更新は `GITHUB_TOKEN` に `workflows` 権限がないため手動レビューとし、`.github/dependabot.yml` で週次 1 本のグループ PR にまとめています。
 - **判定不能時と適用タイミング:** 範囲や CI の紐づけを確認できない場合も自動マージせず、判定理由はワークフローのステップサマリーに出力します。既に `DEPENDABOT_AUTOMERGE=true` の場合、このポリシーは `main` にマージした後の対象 CI から適用されます。
 
 ### PR CI（e2e ジョブ）とブランチ保護の関係
 
-自動マージは PR CI のワークフロー全体（`typecheck-build` と `e2e` の両ジョブ）が成功したときだけ動くため、E2E が失敗した更新は自動ではマージされず手動レビューに残ります。e2e は 0.x で、マイナー更新でも API や設定が変わることがあり、その検知は `e2e` ジョブに頼っています。さらに `typecheck-build` で `bash .github/scripts/sync-skills.sh --check` を実行するため、`e2e` パッケージ同梱のスキルに差分がある更新や一覧外のスキルが増えた更新は必須チェックで止まり、自動マージされません（手元で `bash .github/scripts/sync-skills.sh` を実行し、エージェントへの指示変更を確認してからマージします）。変異テストの `@mizchi/mutator` は自動マージの対象に入れておらず、更新は常に手動レビューです（mutator が使う推移的パッケージは、上の共有の扱いどおり、自動マージの対象であるほかの直接依存の更新で置き換わることがあります）。同梱スキル（`mutator`・`mutation-test-loop`）に差分がある更新は、同じ必須チェックで止まるので、同じ手順で写し直します。ブランチ保護の必須チェックは `typecheck-build` だけなので、手動でマージするときは `e2e` ジョブの結果も確かめてください。
+自動マージは PR CI のワークフロー全体（`typecheck-build` と `e2e` の両ジョブ）が成功したときだけ動くため、E2E が失敗した更新は自動ではマージされず手動レビューに残ります。e2e は 0.x で、マイナー更新でも API や設定が変わることがあり、その検知は `e2e` ジョブに頼っています。さらに `typecheck-build` で `bash .github/scripts/sync-skills.sh --check` を実行するため、`e2e` パッケージ同梱のスキルに差分がある更新や一覧外のスキルが増えた更新は必須チェックで止まり、自動マージされません（手元で `bash .github/scripts/sync-skills.sh` を実行し、エージェントへの指示変更を確認してからマージします）。変異テストの `@mizchi/mutator` は自動マージの対象に入れておらず、更新は常に手動レビューです（mutator が使う推移的パッケージは、上の共有の扱いどおり、自動マージの対象であるほかの直接依存の更新で置き換わることがあります）。同梱スキル（`mutator`・`mutation-test-loop`）に差分がある更新は、同じ必須チェックで止まるので、同じ手順で写し直します。デプロイに使う `cf` も自動マージの対象に入れておらず、更新は常に手動レビューです。`@cloudflare/vite-plugin` が書き出す Build Output を `cf` がデプロイできるかは、`typecheck-build` の `cf deploy --prebuilt --dry-run` で確かめます。ブランチ保護の必須チェックは `typecheck-build` だけなので、手動でマージするときは `e2e` ジョブの結果も確かめてください。
 
 ### マージ後の本番自動デプロイ
 
-Dependabot の PR が `main` にマージされると、`main` への push イベントを契機に Cloudflare Workers Builds が自動で本番ビルド・デプロイを実行します（追加の PAT やシークレットは不要です）。ビルドやデプロイが失敗した場合は、Cloudflare ダッシュボードから再実行してください。
+Dependabot の PR が `main` にマージされると、`main` への push イベントを契機に Cloudflare Workers Builds が自動で本番ビルド・デプロイを実行します（追加の PAT やシークレットは不要です）。一時的な障害で失敗した場合は、Cloudflare ダッシュボードから再実行してください。`cf deploy` が競合やトラフィックの分割で止まった場合は、再実行しても同じエラーになるので、「自動デプロイ」の手順で復旧します。

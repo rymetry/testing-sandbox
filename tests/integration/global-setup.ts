@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cloudflare } from '@cloudflare/vite-plugin';
+import { bindings } from 'cf/config';
 import { createServer } from 'vite';
 import type { TestProject } from 'vitest/node';
 
@@ -13,51 +14,51 @@ declare module 'vitest' {
 }
 
 const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const WRANGLER_CONFIG_PATH = resolve(PROJECT_ROOT, 'wrangler.jsonc');
-
-function createIsolatedWranglerConfig(): {
-  dir: string;
-  userConfigPath: string;
-  cleanup: () => void;
-} {
-  const dir = mkdtempSync(join(tmpdir(), 'testing-sandbox-wrangler-'));
-  writeFileSync(join(dir, '.dev.vars'), '', 'utf8');
-  return {
-    dir,
-    userConfigPath: join(dir, 'wrangler.jsonc'),
-    cleanup: () => rmSync(dir, { recursive: true, force: true }),
-  };
-}
+const PROJECT_CONFIG_PATH = resolve(PROJECT_ROOT, 'cloudflare.config.ts');
+const WORKER_ENTRY_PATH = resolve(PROJECT_ROOT, 'worker/index.ts');
 
 export async function startIsolatedWorkerServer(options: {
   cacheDir: string;
   vars?: Record<string, string>;
 }): Promise<{ baseUrl: string; close: () => Promise<void> }> {
-  const isolated = createIsolatedWranglerConfig();
+  // 一時 root で起動し、手元の .env・.dev.vars から切り離す。
+  const root = mkdtempSync(join(tmpdir(), 'testing-sandbox-worker-'));
+  const cleanup = () => rmSync(root, { recursive: true, force: true });
   try {
+    writeFileSync(
+      join(root, 'cloudflare.config.ts'),
+      `export { default } from ${JSON.stringify(pathToFileURL(PROJECT_CONFIG_PATH).href)};\n`,
+      'utf8',
+    );
     const server = await createServer({
       configFile: false,
-      root: isolated.dir,
+      root,
       publicDir: false,
       // 依存の事前バンドルのキャッシュを開発サーバーと分け、起動中の `npm run dev` のキャッシュを書き換えない。
       cacheDir: resolve(PROJECT_ROOT, options.cacheDir),
       // inspector は既定で 9229 番から空きを探して開くため、同時に起動した別のサーバーと取り合って落ちる。テストでは使わない。
       plugins: [
         cloudflare({
-          configPath: WRANGLER_CONFIG_PATH,
           viteEnvironment: { name: 'worker' },
           persistState: false,
           inspectorPort: false,
-          config(workerConfig) {
-            workerConfig.userConfigPath = isolated.userConfigPath;
-            workerConfig.vars = options.vars ? { ...options.vars } : {};
+          types: { generate: false },
+          config(loadedConfig) {
+            const { worker } = loadedConfig;
+            const vars = Object.fromEntries(
+              Object.entries(options.vars ?? {}).map(([name, value]) => [name, bindings.text(value)]),
+            );
+            return {
+              ...loadedConfig,
+              worker: { ...worker, entrypoint: WORKER_ENTRY_PATH, env: { ...worker.env, ...vars } },
+            };
           },
         }),
       ],
       server: {
         port: 0,
         watch: null,
-        fs: { allow: [PROJECT_ROOT, isolated.dir] },
+        fs: { allow: [PROJECT_ROOT, root] },
       },
     });
     await server.listen();
@@ -72,12 +73,12 @@ export async function startIsolatedWorkerServer(options: {
         try {
           await server.close();
         } finally {
-          isolated.cleanup();
+          cleanup();
         }
       },
     };
   } catch (error) {
-    isolated.cleanup();
+    cleanup();
     throw error;
   }
 }
