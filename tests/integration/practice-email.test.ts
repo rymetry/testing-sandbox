@@ -322,7 +322,9 @@ describe('practice email endpoints (unconfigured default Worker)', () => {
 
       try {
         const projectConfig = readFileSync(resolve(PROJECT_ROOT, 'cloudflare.config.ts'), 'utf8');
-        const fixtureConfig = projectConfig.replace('./worker/index.ts', workerEntryPath);
+        const fixtureConfig = projectConfig.replace("'./worker/index.ts'", () =>
+          JSON.stringify(workerEntryPath),
+        );
         expect(fixtureConfig).not.toBe(projectConfig);
         symlinkSync(resolve(PROJECT_ROOT, 'node_modules'), join(devRoot, 'node_modules'), 'junction');
         writeFileSync(join(devRoot, 'cloudflare.config.ts'), fixtureConfig, 'utf8');
