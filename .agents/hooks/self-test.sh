@@ -269,17 +269,22 @@ stop_in_worktree="$(stop_in "$worktree" false)"
 expect 'stop-verify passes in a clean worktree' '0||' "$(run_stop "$stop_in_worktree")"
 printf '<<<<<<< HEAD\n' > "$worktree/file.txt"
 expect 'stop-verify blocks markers in the worktree of the session' "2||$unresolved" "$(run_stop "$stop_in_worktree")"
+mkdir "$worktree/sub"
+stop_in_subfolder="$(stop_in "$worktree/sub" false)"
+expect 'stop-verify blocks markers if the session is in a subfolder' "2||$unresolved" "$(run_stop "$stop_in_subfolder")"
 stop_again_in_worktree="$(stop_in "$worktree" true)"
 expect 'stop-verify reports markers in the worktree on retry' "0|{\"systemMessage\":\"$unresolved\"}|" \
   "$(run_stop "$stop_again_in_worktree")"
 git -C "$worktree" checkout -q -- file.txt
 printf '<<<<<<< HEAD\n' > "$repository/file.txt"
 expect 'stop-verify ignores markers outside the worktree of the session' '0||' "$(run_stop "$stop_in_worktree")"
-git -C "$repository" checkout -q -- file.txt
-
 missing_folder='コンフリクトマーカーの検査に失敗しました。セッションの作業フォルダーを開けません。'
 stop_in_missing="$(stop_in "$sandbox/missing" false)"
 expect 'stop-verify reports a missing session folder' "2||$missing_folder" "$(run_stop "$stop_in_missing")"
+stop_again_in_missing="$(stop_in "$sandbox/missing" true)"
+expect 'stop-verify reports a missing session folder on retry' "0|{\"systemMessage\":\"$missing_folder\"}|" \
+  "$(run_stop "$stop_again_in_missing")"
+git -C "$repository" checkout -q -- file.txt
 expect 'stop-verify warns if jq cannot read the session folder' \
   '0|{"systemMessage":"jq で Stop の入力を確認できませんでした。"}|' \
   "$(PATH="$broken_jq_dir:$PATH" run_stop "$stop_in_worktree")"
