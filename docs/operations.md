@@ -21,10 +21,13 @@ Worker の設定は `cloudflare.config.ts` に書きます。`npm run build`（`
 
 次の場合、`cf deploy` は本番を更新せずにエラーで止まり、本番は前の版のまま残ります。
 
-- Worker を最後に変更したのがダッシュボードか API だったとき（`Aborting the upload operation because of conflicts.`）
+- Worker を最後に変更したのがダッシュボードで、その設定と `cloudflare.config.ts` の競合を `cf` が見つけたとき（`Aborting the upload operation because of conflicts.`）
+- Worker を最後に変更したのが API だったとき（同じメッセージ）
 - 段階的デプロイで、複数の版にトラフィックを分けているとき（`Deploy cancelled. The active traffic split is unchanged.`）
 
 ビルドログにこのエラーが出たら、上書きしてよい変更かを確かめてから、手元で `npm run deploy -- --force` を実行します。
+
+ダッシュボードでコードだけを直した場合は、`cf deploy` が止まらず、次の自動デプロイで上書きされることがあります。ダッシュボードで緊急の修正をしたら、次に `main` へマージする前に、同じ修正を Git に反映してください。
 
 Durable Objects のクラスは `cloudflare.config.ts` の `worker.exports` で宣言しています。`exports` で一度デプロイした Worker は、以前の `migrations`（`wrangler.jsonc`）の設定ではデプロイできません。本番を前の動作に戻すときは、`cloudflare.config.ts` を残したまま、戻したい変更だけを revert します。
 

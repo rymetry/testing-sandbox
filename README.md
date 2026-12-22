@@ -42,7 +42,7 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 2. `.dev.vars.<mode>`、なければ `.dev.vars`
 3. `.env.<mode>.local`、`.env.<mode>`、`.env.local`、`.env`（2 のファイルが 1 つでもあれば読まない）
 
-`<mode>` は `npm run dev` では `development`、`npm run preview` では `production` です。これらのファイルは Git の対象外です。
+`<mode>` は、`npm run dev` では起動時の mode（既定は `development`）、`npm run preview` ではビルド時の mode（既定は `production`）です。これらのファイルは Git の対象外です。
 
 ## テストスイートから使う
 
