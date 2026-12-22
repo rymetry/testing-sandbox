@@ -9,11 +9,12 @@
 アプリは Cloudflare Worker 1 つです。静的アセットと、Worker が処理する `/api/*` と `/health`、状態を持つ Durable Objects（SQLite 型、Workers Free プランで利用可能）で構成されています。
 
 ```bash
-CF_SEND_TELEMETRY=false npx cf auth login   # 1 回だけ
-npm run deploy                              # → https://testing-sandbox.rymetry.workers.dev
+CF_SEND_TELEMETRY=false npx cf cli telemetry disable   # 1 回だけ（別のマシンではもう一度）
+npx cf auth login                                      # 1 回だけ
+npm run deploy                                         # → https://testing-sandbox.rymetry.workers.dev
 ```
 
-Worker の設定は `cloudflare.config.ts` に書きます。`npm run build`（`vite build`）が成果物を Build Output（`.cloudflare/output/v1/`）に書き出し、`cf deploy --prebuilt` がそれをそのままデプロイします。Cloudflare の CLI（`cf`）は匿名の利用状況を既定で外部へ送るので、直接実行するときは `CF_SEND_TELEMETRY=false` を付けます（`npm run deploy` と PR CI では付けています）。
+Worker の設定は `cloudflare.config.ts` に書きます。`npm run build`（`vite build`）が成果物を Build Output（`.cloudflare/output/v1/`）に書き出し、`cf deploy --prebuilt` がそれをそのままデプロイします。Cloudflare の CLI（`cf`）は、匿名の利用状況を既定で外部へ送ります。上の `telemetry disable` を実行すると、そのマシンで同じユーザーが使う `cf` は、ほかのプロジェクトも含めて送らなくなります（`wrangler` の設定には影響しません）。送信を再開するときは `npx cf cli telemetry enable` を実行します。設定のない環境でも送らないよう、`npm run deploy`・PR CI・Workers Builds では `CF_SEND_TELEMETRY=false` も付けています。
 
 ### 自動デプロイ（Cloudflare Workers Builds）
 
@@ -55,17 +56,17 @@ Cloudflare Workers Builds の非本番ブランチのプレビュービルドは
 
 <!-- scripts/dependabot-policy.test.mjs の自動照合対象のため、対象一覧と 2 つの箇条書きの見出し・照合項目文面の書式を維持する -->
 
-対象は `@cloudflare/workers-types`、`@fontsource/ibm-plex-sans`、`vite`、`@cloudflare/vite-plugin`、`wrangler`、`typescript`、`vitest`、`@vitest/coverage-v8`、`e2e`、`@e2e-dev/web` の、完全固定した安定版のマイナー・パッチ更新です。1 本の PR で上げてよいのは 1 件だけか、同時更新の組（`vitest` + `@vitest/coverage-v8`、`e2e` + `@e2e-dev/web`）のどちらか 1 つに収まる組み合わせだけです。版はメジャー 1 以上で同一メジャー内の上げに限り、`e2e` と `@e2e-dev/web` だけは 0.x の中でのマイナー・パッチの上げも対象にします（0.x → 1.x は手動レビュー）。PR は同じリポジトリの Dependabot から開かれ、CI が通ったコミットが現在の `main` を唯一の親として持つ必要があります。
+対象は `@cloudflare/workers-types`、`@fontsource/ibm-plex-sans`、`vite`、`@cloudflare/vite-plugin`、`typescript`、`vitest`、`@vitest/coverage-v8`、`e2e`、`@e2e-dev/web` の、完全固定した安定版のマイナー・パッチ更新です。1 本の PR で上げてよいのは 1 件だけか、同時更新の組（`vitest` + `@vitest/coverage-v8`、`e2e` + `@e2e-dev/web`）のどちらか 1 つに収まる組み合わせだけです。版はメジャー 1 以上で同一メジャー内の上げに限り、`e2e` と `@e2e-dev/web` だけは 0.x の中でのマイナー・パッチの上げも対象にします（0.x → 1.x は手動レビュー）。PR は同じリポジトリの Dependabot から開かれ、CI が通ったコミットが現在の `main` を唯一の親として持つ必要があります。
 
 - **単一リーフパッケージ（`@cloudflare/workers-types` / `@fontsource/ibm-plex-sans`）:** ロックは対象パッケージ 1 件のバージョン・配布URL・整合性ハッシュだけを変更できます。
-- **ビルドツール・コンパイラ・テストツール（`vite` / `@cloudflare/vite-plugin` / `wrangler` / `typescript` / `vitest` / `@vitest/coverage-v8` / `e2e` / `@e2e-dev/web`）:** 更新したパッケージ（組なら更新したメンバーそれぞれ）から通常依存・オプション依存で辿れる依存グラフ内のロック変更（200 件まで）を許可し、全到達エッジの固定バージョン一致と、公開 npm の配布URL・SHA-512 整合性・インストールスクリプト有無・依存メタデータ・`bin`（`node_modules/.bin` に置くコマンド名とその実体）・対応環境（`engines` / `os` / `cpu` / `libc`）との一致を照合します。非推奨の表示（`deprecated`）は、ロックにあるときだけ公開されている値と照合します（公開後に変わる項目で、npm は既存のエントリーの値を取り直さないため）。変更されたエントリーに、判定が確かめない項目（`scripts` / `acceptDependencies` / `bundleDependencies` / `hasShrinkwrap` など）があれば拒否します。`npm ci` はロックのエントリーをパッケージの定義として使うためです。エントリーに書かれたインストール時のスクリプト（`preinstall` / `install` / `postinstall`）は実行され、ほかの項目も依存の解決や展開を変えます。`hasShrinkwrap` のように npm が正しく書くことのある項目も、それを持つ版が公開されていれば手動レビューに回ります。依存の種別（`dev` / `optional` / `devOptional` / `peer`）と表示用の項目（`license` / `funding`）は、照合せずに認めます。tarball に `binding.gyp` があると、`npm ci` はインストールスクリプトがなくても `node-gyp rebuild` を実行します。判定は tarball の中身を見ないので、公開メタデータにそれが現れない版は検出できません。インストールスクリプトは、更新前から依存グラフにある既知パッケージ（`workerd` / `esbuild` / `fsevents`）の継続更新に限り、新規追加は拒否します。
+- **ビルドツール・コンパイラ・テストツール（`vite` / `@cloudflare/vite-plugin` / `typescript` / `vitest` / `@vitest/coverage-v8` / `e2e` / `@e2e-dev/web`）:** 更新したパッケージ（組なら更新したメンバーそれぞれ）から通常依存・オプション依存で辿れる依存グラフ内のロック変更（200 件まで）を許可し、全到達エッジの固定バージョン一致と、公開 npm の配布URL・SHA-512 整合性・インストールスクリプト有無・依存メタデータ・`bin`（`node_modules/.bin` に置くコマンド名とその実体）・対応環境（`engines` / `os` / `cpu` / `libc`）との一致を照合します。非推奨の表示（`deprecated`）は、ロックにあるときだけ公開されている値と照合します（公開後に変わる項目で、npm は既存のエントリーの値を取り直さないため）。変更されたエントリーに、判定が確かめない項目（`scripts` / `acceptDependencies` / `bundleDependencies` / `hasShrinkwrap` など）があれば拒否します。`npm ci` はロックのエントリーをパッケージの定義として使うためです。エントリーに書かれたインストール時のスクリプト（`preinstall` / `install` / `postinstall`）は実行され、ほかの項目も依存の解決や展開を変えます。`hasShrinkwrap` のように npm が正しく書くことのある項目も、それを持つ版が公開されていれば手動レビューに回ります。依存の種別（`dev` / `optional` / `devOptional` / `peer`）と表示用の項目（`license` / `funding`）は、照合せずに認めます。tarball に `binding.gyp` があると、`npm ci` はインストールスクリプトがなくても `node-gyp rebuild` を実行します。判定は tarball の中身を見ないので、公開メタデータにそれが現れない版は検出できません。インストールスクリプトは、更新前から依存グラフにある既知パッケージ（`workerd` / `esbuild` / `fsevents`）の継続更新に限り、新規追加は拒否します。
 
 ### 制約・グループ化・共有依存の扱い
 
 - **cooldown:** `.github/dependabot.yml` の `cooldown` により、公開から 3 日未満の直接依存の版では PR を作りません（バージョン更新のみで、セキュリティ更新には効きません。推移的依存の公開日も照合しません）。
 - **禁止条件と手動レビュー対象:** peer 依存だけのリンクや他の直接依存への越境（他の直接依存そのもののエントリーや、そこからしか辿れないパッケージの変更）は許可せず、スクリプト・設定の変更、組以外の複数パッケージの同時更新、メジャーや事前リリースへの直接更新は手動レビューです。
 - **グループ化と peer 依存の実態:** `vitest` と e2e の組、React 系（`react` / `react-dom` / `@types/react` / `@types/react-dom`）は、peer 依存の不整合を防ぐため `.github/dependabot.yml` でグループ化しています（React 系は手動レビュー）。`vitest` と `@vitest/coverage-v8` は互いを完全一致の peer で要求し、`@e2e-dev/web` は `e2e` が完全一致で入れる `@e2e-dev/core` を範囲指定の peer（現在は `>=0.25.1 <1`）で要求します。組の片方だけの PR も判定の対象ですが、`vitest` と `@vitest/coverage-v8` は完全一致の peer で結ばれているため、片方だけ上げると `npm ci` が失敗して CI で止まります。
-- **共有推移的パッケージの扱い:** 更新対象から辿れる推移的パッケージは、もう一方の組や `vite`・`wrangler` などほかの直接依存と共有していても置き換えられ、自動マージの対象になります（現在のロックでは、2 つの組が `chai`・`@vitest/spy` など 8 件を、`vitest` の組が `vite` と `fdir`・`picomatch`・`source-map-js`・`tinyglobby` を、`e2e` が `vite` と `picocolors` を、両方の組が `wrangler`・`@cloudflare/vite-plugin`・`cf`・`@mizchi/mutator` と `@jridgewell/resolve-uri`・`@jridgewell/sourcemap-codec` を、`vitest` の組が `@mizchi/mutator` と `magic-string` を、`e2e` の組が `@mizchi/mutator` と `get-tsconfig`・`resolve-pkg-maps` を共有しています）。ほかの直接依存について確かめるのは完全一致のピンと必須依存の有無だけで、範囲指定を満たすかは確かめないため、テスト依存の更新で `vite` やもう一方の組の依存ツリーが変わることがあります。
+- **共有推移的パッケージの扱い:** 更新対象から辿れる推移的パッケージは、もう一方の組や `vite`・`cf` などほかの直接依存と共有していても置き換えられ、自動マージの対象になります（現在のロックでは、2 つの組が `chai`・`@vitest/spy` など 8 件を、`vitest` の組が `vite` と `fdir`・`picomatch`・`source-map-js`・`tinyglobby` を、`e2e` が `vite` と `picocolors` を、両方の組が `@cloudflare/vite-plugin`・`cf`・`@mizchi/mutator` と `@jridgewell/resolve-uri`・`@jridgewell/sourcemap-codec` を、`vitest` の組が `@mizchi/mutator` と `magic-string` を、`e2e` の組が `@mizchi/mutator` と `get-tsconfig`・`resolve-pkg-maps` を共有しています）。ほかの直接依存について確かめるのは完全一致のピンと必須依存の有無だけで、範囲指定を満たすかは確かめないため、テスト依存の更新で `vite` やもう一方の組の依存ツリーが変わることがあります。
 - **GitHub Actions の更新:** GitHub Actions の更新は `GITHUB_TOKEN` に `workflows` 権限がないため手動レビューとし、`.github/dependabot.yml` で週次 1 本のグループ PR にまとめています。
 - **判定不能時と適用タイミング:** 範囲や CI の紐づけを確認できない場合も自動マージせず、判定理由はワークフローのステップサマリーに出力します。既に `DEPENDABOT_AUTOMERGE=true` の場合、このポリシーは `main` にマージした後の対象 CI から適用されます。
 

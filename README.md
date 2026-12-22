@@ -34,7 +34,7 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | `npm run test:e2e` | ビルド成果物を空きポート（`127.0.0.1`）で配信し、`tests/e2e/` を Chromium で実行（初回は `npx e2e-web install chromium` が必要。結果は `.e2e/`） |
 | `npm run test:e2e:run` | ビルド済みの成果物に対してテレメトリ抑止付きで `e2e run` を実行（単体テスト・デバッグ用。引数は `--` の後ろに渡す） |
 | `npx mutator --since origin/main` | `main` との差分（変えたコードと、変えた Unit テストのファイルが届くコード）に変異を入れ、Unit（`tests/unit/`）が検出するかを確認（結果は標準出力。キャッシュは `.mutator/`） |
-| `npm run deploy` | ビルドして Cloudflare Workers にデプロイ（初回のみ `CF_SEND_TELEMETRY=false npx cf auth login` が必要。詳細は [docs/operations.md](docs/operations.md)） |
+| `npm run deploy` | ビルドして Cloudflare Workers にデプロイ（初回のみ `cf` の設定とログインが必要。手順は [docs/operations.md](docs/operations.md)） |
 
 ### メールの送信先（`EMAIL_API_URL`）
 
