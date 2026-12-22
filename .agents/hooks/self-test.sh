@@ -31,9 +31,9 @@ git init -q "$repository"
 
 # 終了コードと標準エラーを 1 行で返す。
 result_of() {
-  local reason
-  reason="$("$@" 2>&1 >/dev/null)"
-  echo "$? $reason"
+  local reason status=0
+  reason="$("$@" 2>&1 >/dev/null)" || status=$?
+  echo "$status $reason"
 }
 
 run_policy() {
@@ -41,13 +41,14 @@ run_policy() {
     bash "$hooks_dir/pre-tool-use-policy.sh"
 }
 
-run_json_decision() {
-  jq -cn --arg command "$1" '{toolCall: {name: "run_command", args: {CommandLine: $command}}}' |
-    bash "$hooks_dir/pre-tool-use-json-decision.sh"
+json_decision_hook="$hooks_dir/pre-tool-use-json-decision.sh"
+json_payload() {
+  jq -cn --arg command "$1" '{toolCall: {name: "run_command", args: {CommandLine: $command}}}'
 }
 
-json_decision() {
-  run_json_decision "$@" | jq -r .decision
+# 判定と理由を 1 行で返す。hook が 0 以外で終わったら、その終了コードも返す。
+decision_of() {
+  bash "$1" | jq -r '"\(.decision) \(.reason // "")"' || echo "exit $?"
 }
 
 allowed='0 '
@@ -60,7 +61,7 @@ expect 'policy allows installing jq without a working jq' "$allowed" \
   "$(PATH="$broken_jq_dir:$PATH" result_of bash "$hooks_dir/pre-tool-use-policy.sh" \
     <<< '{"tool_input":{"command":"brew install jq"}}')"
 expect 'json decision allows installing jq without a working jq' '{"decision":"allow"}' \
-  "$(PATH="$broken_jq_dir:$PATH" bash "$hooks_dir/pre-tool-use-json-decision.sh" \
+  "$(PATH="$broken_jq_dir:$PATH" bash "$json_decision_hook" \
     <<< '{"toolCall":{"args":{"CommandLine":"brew install jq"}}}')"
 
 missing_command='2 Blocked: hook が実行するコマンドを入力から取り出せませんでした。'
@@ -69,19 +70,11 @@ for payload in '{}' '{"tool_input":{"cmd":"ls"}}' '{"tool_input":{"command":""}}
     "$(printf '%s' "$payload" | result_of bash "$hooks_dir/pre-tool-use-policy.sh")"
 done
 
-json_decision_for_payload() {
-  jq -cn "$1" | bash "$hooks_dir/pre-tool-use-json-decision.sh" | jq -r .decision
-}
-
-expect 'json decision denies a payload without a command' deny "$(json_decision_for_payload '{}')"
-expect 'json decision denies a renamed command field' deny \
-  "$(json_decision_for_payload '{toolCall: {args: {commandLine: "ls"}}}')"
-expect 'json decision denies an empty command' deny \
-  "$(json_decision_for_payload '{toolCall: {args: {CommandLine: ""}}}')"
-expect 'json decision denies a command that is not a string' deny \
-  "$(json_decision_for_payload '{toolCall: {args: {CommandLine: ["bash", "-lc", "npx e2e run"]}}}')"
-expect 'json decision denies input that is not JSON' deny \
-  "$(printf 'not json' | bash "$hooks_dir/pre-tool-use-json-decision.sh" | jq -r .decision)"
+for payload in '{}' '{"toolCall":{"args":{"commandLine":"ls"}}}' '{"toolCall":{"args":{"CommandLine":""}}}' \
+  '{"toolCall":{"args":{"CommandLine":["bash","-lc","npx e2e run"]}}}' 'not json'; do
+  expect "json decision denies a payload without a command: $payload" "deny ${missing_command#2 }" \
+    "$(printf '%s' "$payload" | decision_of "$json_decision_hook")"
+done
 
 # 設定が hook を呼ぶ書き方を間違えると、エージェントは何も知らせずに hook を無効にする。
 repository_root="$(cd "$hooks_dir/../.." && pwd)"
@@ -114,10 +107,11 @@ done
 # e2e / e2e-web CLI を直接実行するときはテレメトリ抑止が必須。npm run test:e2e* や引用・heredoc 内の文言は通す。
 telemetry_blocked_reason='Blocked: e2e CLI を直接実行するときは E2E_TELEMETRY_DISABLED=1 を付けるか npm run test:e2e / npm run test:e2e:run を使ってください。'
 expect_telemetry_both() {
-  local decision="$1" command="$2" expected="$allowed"
-  [ "$decision" = allow ] || expected="2 $telemetry_blocked_reason"
-  expect "policy telemetry: $decision: $command" "$expected" "$(result_of run_policy "$command")"
-  expect "json decision telemetry: $decision: $command" "$decision" "$(json_decision "$command")"
+  local decision="$1" command="$2" status=0 reason=''
+  [ "$decision" = allow ] || status=2 reason="$telemetry_blocked_reason"
+  expect "policy telemetry: $decision: $command" "$status $reason" "$(result_of run_policy "$command")"
+  expect "json decision telemetry: $decision: $command" "$decision $reason" \
+    "$(json_payload "$command" | decision_of "$json_decision_hook")"
 }
 
 expect_telemetry_both deny 'npx e2e run tests/e2e/todos.e2e.ts:25 --action-timeout 5000 --retries 0'
@@ -171,11 +165,10 @@ expect_telemetry_both deny $'echo \'x\\\'\nnpx e2e run'
 
 expect 'json decision passes on the reason for a denial' \
   "$(jq -cn --arg reason "$telemetry_blocked_reason" '{decision: "deny", reason: $reason}') 0" \
-  "$(run_json_decision 'npx e2e run') $?"
-expect 'json decision works when started from its own directory' deny \
-  "$(cd "$hooks_dir" && jq -cn '{toolCall: {args: {CommandLine: "npx e2e run"}}}' |
-    bash pre-tool-use-json-decision.sh | jq -r .decision)"
-expect 'policy prints nothing when it allows a command' '' "$(run_policy ls)"
+  "$(json_payload 'npx e2e run' | bash "$json_decision_hook") $?"
+expect 'json decision works when started from its own directory' "deny $telemetry_blocked_reason" \
+  "$(cd "$hooks_dir" && json_payload 'npx e2e run' | decision_of pre-tool-use-json-decision.sh)"
+expect 'policy prints nothing when it allows a command' 0 "$(run_policy ls; echo "$?")"
 for command in '["npx","e2e","run"]' '["bash","-lc","cd app && npx e2e run"]'; do
   expect "policy blocks e2e given as an array: $command" "2 $telemetry_blocked_reason" \
     "$(result_of bash "$hooks_dir/pre-tool-use-policy.sh" <<< "{\"tool_input\":{\"command\":$command}}")"
@@ -183,14 +176,14 @@ done
 expect 'policy allows an opted-out e2e given as an array' "$allowed" \
   "$(printf '{"tool_input":{"command":["env","E2E_TELEMETRY_DISABLED=1","npx","e2e","run"]}}' |
     result_of bash "$hooks_dir/pre-tool-use-policy.sh")"
-expect 'json decision ignores e2e outside the command' '{"decision":"allow"}' \
+expect 'json decision ignores e2e outside the command' 'allow ' \
   "$(printf '{"cwd":"/work/e2e","lastUserInput":"npx e2e run","toolCall":{"args":{"CommandLine":"ls"}}}' |
-    bash "$hooks_dir/pre-tool-use-json-decision.sh")"
+    decision_of "$json_decision_hook")"
 
 run_stop() {
-  local output
-  output="$(cd "${2:-$repository}" && bash "$hooks_dir/stop-verify.sh" <<< "$1" 2>"$sandbox/stop.err")"
-  echo "$?|$output|$(<"$sandbox/stop.err")"
+  local output status=0
+  output="$(cd "${2:-$repository}" && bash "$hooks_dir/stop-verify.sh" <<< "$1" 2>"$sandbox/stop.err")" || status=$?
+  echo "$status|$output|$(<"$sandbox/stop.err")"
 }
 
 first_stop='{"hook_event_name":"Stop","stop_hook_active":false}'
@@ -289,10 +282,13 @@ EOF
   printf '%s\n' '#!/bin/sh' 'echo "git $*"' 'exit 1' > "$sandbox/failing-mktemp/git"
   chmod +x "$sandbox/failing-init/"* "$sandbox/failing-mktemp/"*
   export SELF_TEST_INNER=1 OUTER="$outer" REAL_GIT="$(command -v git)" REAL_MKTEMP="$(command -v mktemp)"
-  expect 'self-test stops if it cannot create a repository' '128|' \
-    "$(PATH="$sandbox/failing-init:$PATH" bash "$hooks_dir/self-test.sh" 2>&1; echo "$?|$(git -C "$outer" ls-files)")"
-  expect 'self-test stops if it cannot create a temporary directory' 1 \
-    "$(PATH="$sandbox/failing-mktemp:$PATH" bash "$hooks_dir/self-test.sh" 2>&1; echo "$?")"
+  status=0
+  inner="$(PATH="$sandbox/failing-init:$PATH" bash "$hooks_dir/self-test.sh" 2>&1)" || status=$?
+  tracked="$(git -C "$outer" ls-files)"
+  expect 'self-test stops if it cannot create a repository' '128||' "$status|$inner|$tracked"
+  status=0
+  inner="$(PATH="$sandbox/failing-mktemp:$PATH" bash "$hooks_dir/self-test.sh" 2>&1)" || status=$?
+  expect 'self-test stops if it cannot create a temporary directory' '1|' "$status|$inner"
 fi
 
 [ "$failures" -eq 0 ]
