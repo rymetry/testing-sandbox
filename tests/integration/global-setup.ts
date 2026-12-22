@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cloudflare } from '@cloudflare/vite-plugin';
 import { bindings } from 'cf/config';
 import { createServer } from 'vite';
@@ -27,7 +27,7 @@ export async function startIsolatedWorkerServer(options: {
   try {
     writeFileSync(
       join(root, 'cloudflare.config.ts'),
-      `export { default } from ${JSON.stringify(PROJECT_CONFIG_PATH)};\n`,
+      `export { default } from ${JSON.stringify(pathToFileURL(PROJECT_CONFIG_PATH).href)};\n`,
       'utf8',
     );
     const server = await createServer({
