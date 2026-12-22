@@ -7,7 +7,6 @@ const leafPackages = new Set([
 ]);
 const graphTools = new Set([
   'vite',
-  'wrangler',
   '@cloudflare/vite-plugin',
   'typescript',
   'vitest',

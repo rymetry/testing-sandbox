@@ -86,7 +86,7 @@ function integrity(value) {
 
 function updateFixture({ name = 'vite', from = '8.3.5', to = '8.3.6' } = {}) {
   const files = ['package.json', 'package-lock.json'].map((filename) => ({ filename, status: 'modified', changes: 2 }));
-  const manifest = (version) => ({ scripts: { build: 'vite build' }, devDependencies: { wrangler: '4.155.0', [name]: version } });
+  const manifest = (version) => ({ scripts: { build: 'vite build' }, devDependencies: { typescript: '4.155.0', [name]: version } });
   const entry = (version, integrity) => ({
     version, resolved: `https://registry.npmjs.org/${name}/-/${name.split('/').at(-1)}-${version}.tgz`, integrity, dev: true,
   });
@@ -167,7 +167,7 @@ test('accepts only package.json and package-lock.json, each modified with a posi
 for (const [name, mutate] of Object.entries({
   'extra file': (f) => { f.files.push({ filename: '.github/workflows/deploy.yml', status: 'modified', changes: 1 }); },
   'rename': (f) => { f.files[0].status = 'renamed'; },
-  'second direct dependency': (f) => { f.nextManifest.devDependencies.wrangler = '4.156.0'; },
+  'second direct dependency': (f) => { f.nextManifest.devDependencies.typescript = '4.156.0'; },
   'modified scripts': (f) => { f.nextManifest.scripts.build = 'node unrelated.mjs'; },
   'transitive lock change': (f) => { f.nextLock.packages['node_modules/unrelated'] = { version: '1.0.0' }; },
   'unapproved registry': (f) => { f.nextLock.packages['node_modules/vite'].resolved = 'https://example.com/vite.tgz'; },
@@ -212,9 +212,9 @@ test('allows Vite Rolldown update including new reachable wasm runtime transitiv
   assert.deepEqual(checkDependencies(fixture), [{ name: 'vite', from: '8.3.5', to: '8.3.6' }]);
 });
 
-test('allows Wrangler update adding new reachable transitive packages while blocking unreachable edits', () => {
-  const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
-  fixture.nextLock.packages['node_modules/wrangler'].dependencies = {
+test('allows a tool update adding new reachable transitive packages while blocking unreachable edits', () => {
+  const fixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
+  fixture.nextLock.packages['node_modules/typescript'].dependencies = {
     '@cloudflare/workers-utils': '0.57.0',
     cloudflare: '5.2.0',
   };
@@ -223,7 +223,7 @@ test('allows Wrangler update adding new reachable transitive packages while bloc
   });
   fixture.nextLock.packages['node_modules/@cloudflare/workers-utils/node_modules/undici'] = packageEntry('undici', '7.30.2');
   fixture.nextLock.packages['node_modules/cloudflare'] = packageEntry('cloudflare', '5.2.0');
-  assert.deepEqual(checkDependencies(fixture), [{ name: 'wrangler', from: '4.162.0', to: '4.167.0' }]);
+  assert.deepEqual(checkDependencies(fixture), [{ name: 'typescript', from: '4.162.0', to: '4.167.0' }]);
 
   fixture.nextLock.packages['node_modules/stray-pkg'] = packageEntry('stray-pkg', '1.0.0');
   assert.throws(() => checkDependencies(fixture), /許可範囲外.*stray-pkg/);
@@ -249,19 +249,19 @@ test('allows TypeScript update with exact-pinned optional platform binaries', ()
   assert.throws(() => checkDependencies(fixture), /固定依存が一致しません.*typescript-linux-x64/);
 });
 
-test('supports nested Wrangler without granting permission to update the separately pinned Wrangler', () => {
+test('supports a nested copy of a direct dependency without granting permission to update the separately pinned one', () => {
   const name = '@cloudflare/vite-plugin';
   const fixture = updateFixture({ name, from: '1.66.0', to: '1.69.1' });
-  for (const [lock, wrangler, workerd] of [[fixture.previousLock, '4.154.0', '1.20261023.1'], [fixture.nextLock, '4.160.0', '1.20261110.1']]) {
-    lock.packages['node_modules/wrangler'] = packageEntry('wrangler', '4.155.0');
-    lock.packages[`node_modules/${name}`].dependencies = { wrangler };
-    lock.packages[`node_modules/${name}/node_modules/wrangler`] = packageEntry('wrangler', wrangler, {
+  for (const [lock, typescript, workerd] of [[fixture.previousLock, '4.154.0', '1.20261023.1'], [fixture.nextLock, '4.160.0', '1.20261110.1']]) {
+    lock.packages['node_modules/typescript'] = packageEntry('typescript', '4.155.0');
+    lock.packages[`node_modules/${name}`].dependencies = { typescript };
+    lock.packages[`node_modules/${name}/node_modules/typescript`] = packageEntry('typescript', typescript, {
       dependencies: { workerd },
     });
     lock.packages['node_modules/workerd'] = packageEntry('workerd', workerd, { hasInstallScript: true });
   }
   assert.deepEqual(changedNames(fixture), [name]);
-  fixture.nextLock.packages['node_modules/wrangler'] = packageEntry('wrangler', '4.162.0');
+  fixture.nextLock.packages['node_modules/typescript'] = packageEntry('typescript', '4.162.0');
   assert.throws(() => checkDependencies(fixture), /許可範囲外/);
 });
 
@@ -269,20 +269,20 @@ test('does not traverse into a hoisted direct dependency that the updated tool r
   const name = '@cloudflare/vite-plugin';
   const fixture = updateFixture({ name, from: '1.66.0', to: '1.69.1' });
   for (const lock of [fixture.previousLock, fixture.nextLock]) {
-    lock.packages['node_modules/wrangler'] = packageEntry('wrangler', '4.155.0');
-    lock.packages[`node_modules/${name}`].dependencies = { wrangler: '^4.0.0' };
+    lock.packages['node_modules/typescript'] = packageEntry('typescript', '4.155.0');
+    lock.packages[`node_modules/${name}`].dependencies = { typescript: '^4.0.0' };
   }
   assert.deepEqual(checkDependencies(fixture), [{ name, from: '1.66.0', to: '1.69.1' }]);
-  fixture.nextLock.packages['node_modules/wrangler'] = packageEntry('wrangler', '4.162.0');
-  assert.throws(() => checkDependencies(fixture), /許可範囲外.*node_modules\/wrangler/);
+  fixture.nextLock.packages['node_modules/typescript'] = packageEntry('typescript', '4.162.0');
+  assert.throws(() => checkDependencies(fixture), /許可範囲外.*node_modules\/typescript/);
 });
 
 test('treats root dependencies, optionalDependencies, and peerDependencies, not only devDependencies, as separately pinned direct dependencies', () => {
   for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
-    const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+    const fixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
     for (const lock of [fixture.previousLock, fixture.nextLock]) {
       lock.packages[''][field] = { 'shared-runtime': '1.0.0' };
-      lock.packages['node_modules/wrangler'].dependencies = { 'shared-runtime': '^1.0.0' };
+      lock.packages['node_modules/typescript'].dependencies = { 'shared-runtime': '^1.0.0' };
       lock.packages['node_modules/shared-runtime'] = packageEntry('shared-runtime', '1.0.0', {
         dependencies: { 'runtime-helper': '^1.0.0' },
         optionalDependencies: { 'runtime-binary': '1.0.0' },
@@ -290,7 +290,7 @@ test('treats root dependencies, optionalDependencies, and peerDependencies, not 
       lock.packages['node_modules/runtime-helper'] = packageEntry('runtime-helper', '1.0.0');
       lock.packages['node_modules/runtime-binary'] = packageEntry('runtime-binary', '1.0.0');
     }
-    assert.deepEqual(checkDependencies(fixture), [{ name: 'wrangler', from: '4.162.0', to: '4.167.0' }], field);
+    assert.deepEqual(checkDependencies(fixture), [{ name: 'typescript', from: '4.162.0', to: '4.167.0' }], field);
     // 更新前・更新後のどちらの到達範囲も、別の直接依存の中へは辿らない。
     for (const [label, path, mutate] of [
       ['update in place', 'node_modules/shared-runtime', (packages) => {
@@ -314,13 +314,13 @@ test('allows pre-existing allowlisted install scripts (workerd, esbuild, fsevent
     ['esbuild', '0.28.2', '0.28.3'],
     ['fsevents', '2.3.3', '2.3.4'],
   ]) {
-    const fixture = updateFixture({ name: 'wrangler', from: '4.155.0', to: '4.162.0' });
-    fixture.previousLock.packages['node_modules/wrangler'].dependencies = { [pkg]: fromVer };
+    const fixture = updateFixture({ name: 'typescript', from: '4.155.0', to: '4.162.0' });
+    fixture.previousLock.packages['node_modules/typescript'].dependencies = { [pkg]: fromVer };
     fixture.previousLock.packages[`node_modules/${pkg}`] = packageEntry(pkg, fromVer, { hasInstallScript: true });
-    fixture.nextLock.packages['node_modules/wrangler'].dependencies = { [pkg]: toVer };
+    fixture.nextLock.packages['node_modules/typescript'].dependencies = { [pkg]: toVer };
     fixture.nextLock.packages[`node_modules/${pkg}`] = fixture.previousLock.packages[`node_modules/${pkg}`];
-    fixture.nextLock.packages[`node_modules/wrangler/node_modules/${pkg}`] = packageEntry(pkg, toVer, { hasInstallScript: true });
-    assert.deepEqual(changedNames(fixture), ['wrangler']);
+    fixture.nextLock.packages[`node_modules/typescript/node_modules/${pkg}`] = packageEntry(pkg, toVer, { hasInstallScript: true });
+    assert.deepEqual(changedNames(fixture), ['typescript']);
 
     // 更新前の oldReachable でそのパッケージに hasInstallScript が無かったなら拒否する。
     const withoutScript = packageEntry(pkg, fromVer);
@@ -332,23 +332,23 @@ test('allows pre-existing allowlisted install scripts (workerd, esbuild, fsevent
     const withScript = packageEntry(pkg, fromVer, { hasInstallScript: true });
     fixture.previousLock.packages[`node_modules/${pkg}`] = withScript;
     fixture.nextLock.packages[`node_modules/${pkg}`] = withScript;
-    fixture.previousLock.packages['node_modules/wrangler'] = {
-      ...fixture.previousLock.packages['node_modules/wrangler'], dependencies: {},
+    fixture.previousLock.packages['node_modules/typescript'] = {
+      ...fixture.previousLock.packages['node_modules/typescript'], dependencies: {},
     };
     assert.throws(() => checkDependencies(fixture), /インストールスクリプト/);
   }
 
   // 一覧に無いパッケージは、更新前に hasInstallScript があっても拒否する。
-  const unlistedScript = updateFixture({ name: 'wrangler', from: '4.155.0', to: '4.162.0' });
-  unlistedScript.previousLock.packages['node_modules/wrangler'].dependencies = { 'native-helper': '1.0.0' };
+  const unlistedScript = updateFixture({ name: 'typescript', from: '4.155.0', to: '4.162.0' });
+  unlistedScript.previousLock.packages['node_modules/typescript'].dependencies = { 'native-helper': '1.0.0' };
   unlistedScript.previousLock.packages['node_modules/native-helper'] = packageEntry('native-helper', '1.0.0', { hasInstallScript: true });
-  unlistedScript.nextLock.packages['node_modules/wrangler'].dependencies = { 'native-helper': '1.0.1' };
+  unlistedScript.nextLock.packages['node_modules/typescript'].dependencies = { 'native-helper': '1.0.1' };
   unlistedScript.nextLock.packages['node_modules/native-helper'] = packageEntry('native-helper', '1.0.1', { hasInstallScript: true });
   assert.throws(() => checkDependencies(unlistedScript), /インストールスクリプト/);
 
   // hasInstallScript を持つ推移的パッケージが新たに加わったら拒否する。
-  const newlyAdded = updateFixture({ name: 'wrangler', from: '4.155.0', to: '4.162.0' });
-  newlyAdded.nextLock.packages['node_modules/wrangler'].dependencies = { esbuild: '0.28.3' };
+  const newlyAdded = updateFixture({ name: 'typescript', from: '4.155.0', to: '4.162.0' });
+  newlyAdded.nextLock.packages['node_modules/typescript'].dependencies = { esbuild: '0.28.3' };
   newlyAdded.nextLock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.3', { hasInstallScript: true });
   assert.throws(() => checkDependencies(newlyAdded), /インストールスクリプト/);
 });
@@ -357,54 +357,54 @@ test('allows pre-existing allowlisted install scripts (workerd, esbuild, fsevent
 test('counts an install script as pre-existing only when the base lock has it on a package of that name in the graph the updated tool reached before the update', () => {
   // PR 側のロックにだけスクリプトがあるなら、既存とは扱わない。
   const updatedInPlace = (scriptBefore) => {
-    const fixture = updateFixture({ name: 'wrangler', from: '4.155.0', to: '4.162.0' });
-    fixture.previousLock.packages['node_modules/wrangler'].dependencies = { esbuild: '0.28.2' };
+    const fixture = updateFixture({ name: 'typescript', from: '4.155.0', to: '4.162.0' });
+    fixture.previousLock.packages['node_modules/typescript'].dependencies = { esbuild: '0.28.2' };
     fixture.previousLock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.2', scriptBefore ? { hasInstallScript: true } : {});
-    fixture.nextLock.packages['node_modules/wrangler'].dependencies = { esbuild: '0.28.3' };
+    fixture.nextLock.packages['node_modules/typescript'].dependencies = { esbuild: '0.28.3' };
     fixture.nextLock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.3', { hasInstallScript: true });
     return fixture;
   };
-  assert.deepEqual(changedNames(updatedInPlace(true)), ['wrangler']);
+  assert.deepEqual(changedNames(updatedInPlace(true)), ['typescript']);
   assert.throws(() => checkDependencies(updatedInPlace(false)),
     { message: 'npmレジストリ外・不明なパッケージまたは新規のインストールスクリプト: node_modules/esbuild' });
 
-  // 更新前の最上位の esbuild にスクリプトがあり、更新後の wrangler は範囲指定でそれに届き、
+  // 更新前の最上位の esbuild にスクリプトがあり、更新後の typescript は範囲指定でそれに届き、
   // 新しい helper の下にネストしたスクリプト付きの esbuild も要求する。更新後のグラフで届くだけでは既存と扱わない。
   const reachedAfterUpdate = (reachedBefore) => {
-    const fixture = updateFixture({ name: 'wrangler', from: '4.155.0', to: '4.162.0' });
+    const fixture = updateFixture({ name: 'typescript', from: '4.155.0', to: '4.162.0' });
     for (const lock of [fixture.previousLock, fixture.nextLock]) {
       lock.packages[''].dependencies = { 'other-tool': '1.0.0' };
       lock.packages['node_modules/other-tool'] = packageEntry('other-tool', '1.0.0', { dependencies: { esbuild: '0.28.2' } });
       lock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.2', { hasInstallScript: true });
     }
-    if (reachedBefore) fixture.previousLock.packages['node_modules/wrangler'].dependencies = { esbuild: '^0.28.0' };
+    if (reachedBefore) fixture.previousLock.packages['node_modules/typescript'].dependencies = { esbuild: '^0.28.0' };
     const packages = fixture.nextLock.packages;
-    packages['node_modules/wrangler'].dependencies = { esbuild: '^0.28.0', helper: '1.0.0' };
+    packages['node_modules/typescript'].dependencies = { esbuild: '^0.28.0', helper: '1.0.0' };
     packages['node_modules/helper'] = packageEntry('helper', '1.0.0', { dependencies: { esbuild: '0.28.3' } });
     packages['node_modules/helper/node_modules/esbuild'] = packageEntry('esbuild', '0.28.3', { hasInstallScript: true });
     return fixture;
   };
-  assert.deepEqual(changedNames(reachedAfterUpdate(true)), ['wrangler']);
+  assert.deepEqual(changedNames(reachedAfterUpdate(true)), ['typescript']);
   assert.throws(() => checkDependencies(reachedAfterUpdate(false)),
     { message: 'npmレジストリ外・不明なパッケージまたは新規のインストールスクリプト: node_modules/helper/node_modules/esbuild' });
 });
 
 test('enforces the 200 changed lockfile entries boundary (allows >40 and 200, rejects 201)', () => {
   function fixtureWithChanges(transitiveCount) {
-    const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+    const fixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
     const deps = {};
     for (let i = 0; i < transitiveCount; i += 1) {
       const pkg = `helper-${i}`;
       deps[pkg] = '1.0.0';
       fixture.nextLock.packages[`node_modules/${pkg}`] = packageEntry(pkg, '1.0.0');
     }
-    fixture.nextLock.packages['node_modules/wrangler'].dependencies = deps;
+    fixture.nextLock.packages['node_modules/typescript'].dependencies = deps;
     return fixture;
   }
   // 直接 1 件 + 推移的 55 件 = 56 件の変更（PR #15 相当の規模、40 件超）
-  assert.deepEqual(changedNames(fixtureWithChanges(55)), ['wrangler']);
+  assert.deepEqual(changedNames(fixtureWithChanges(55)), ['typescript']);
   // ちょうど 200 件の変更（直接 1 件 + 推移的 199 件）
-  assert.deepEqual(changedNames(fixtureWithChanges(199)), ['wrangler']);
+  assert.deepEqual(changedNames(fixtureWithChanges(199)), ['typescript']);
   // 201 件の変更は上限の 200 件を超える
   assert.throws(() => checkDependencies(fixtureWithChanges(200)), /変更件数が多すぎます/);
 });
@@ -418,9 +418,9 @@ test('rejects reachable entry if it is only a peer, or modifies a pre-existing p
   }
   assert.throws(() => checkDependencies(fixture), /許可範囲外/);
 
-  const crossGraph = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  const crossGraph = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
   crossGraph.previousLock.packages['node_modules/other-only'] = packageEntry('other-only', '1.0.0');
-  crossGraph.nextLock.packages['node_modules/wrangler'].dependencies = { 'other-only': '1.0.1' };
+  crossGraph.nextLock.packages['node_modules/typescript'].dependencies = { 'other-only': '1.0.1' };
   crossGraph.nextLock.packages['node_modules/other-only'] = packageEntry('other-only', '1.0.1');
   assert.throws(() => checkDependencies(crossGraph), /許可範囲外.*other-only/);
 });
@@ -444,22 +444,22 @@ test('rejects a reachable entry with an external tarball or malformed integrity'
   assert.throws(() => checkDependencies(fixture), /レジストリ外/);
 });
 
-// wrangler の更新で、wrangler が name を spec で要求するようにし、変更後のロックにだけ entry を置く。
+// typescript の更新で、typescript が name を spec で要求するようにし、変更後のロックにだけ entry を置く。
 function withAddedDependency(name, spec, entry) {
-  const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
-  fixture.nextLock.packages['node_modules/wrangler'].dependencies = { [name]: spec };
+  const fixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
+  fixture.nextLock.packages['node_modules/typescript'].dependencies = { [name]: spec };
   if (entry) fixture.nextLock.packages[`node_modules/${name}`] = entry;
   return fixture;
 }
 
 test('resolves a dependency only when its name is in npm form', () => {
   for (const name of ['a', '0-x.y_z', '@scope-1/a.b_c-d']) {
-    assert.deepEqual(changedNames(withAddedDependency(name, '^1.0.0', packageEntry(name, '1.0.0'))), ['wrangler'], name);
+    assert.deepEqual(changedNames(withAddedDependency(name, '^1.0.0', packageEntry(name, '1.0.0'))), ['typescript'], name);
   }
   // 同じ名前のパスにエントリーがあっても、npm の名前の形でなければ解決しない。
   for (const name of ['../evil', 'a/../../evil', '@../evil', 'Upper', '.hidden', '_private']) {
     assert.throws(() => checkDependencies(withAddedDependency(name, '^1.0.0', packageEntry(name, '1.0.0'))),
-      { message: `ロックの必須依存が見つかりません: node_modules/wrangler -> ${name}` }, name);
+      { message: `ロックの必須依存が見つかりません: node_modules/typescript -> ${name}` }, name);
   }
 });
 
@@ -467,7 +467,7 @@ test('rejects a changed reachable entry whose version or integrity is not in npm
   const digest = integrity('helper').slice('sha512-'.length, -'=='.length);
   const helper = (fields) => withAddedDependency('helper', '^1.0.0', packageEntry('helper', '1.2.3', { integrity: integrity('helper'), ...fields }));
   assert.equal(digest.length, 86);
-  assert.deepEqual(changedNames(helper({})), ['wrangler']);
+  assert.deepEqual(changedNames(helper({})), ['typescript']);
   for (const [label, fields] of Object.entries({
     'two-part version': { version: '1.2' },
     'version with build metadata': { version: '1.2.3+build' },
@@ -496,24 +496,24 @@ test('normalizes =, v, and surrounding spaces in an exact pin before comparing i
     // 先頭以外の v は消さない。
     ['1.2.3-dev.1', '1.2.3-dev.1'],
   ]) {
-    assert.deepEqual(changedNames(withAddedDependency('pinned-helper', pin, packageEntry('pinned-helper', exact))), ['wrangler'], pin);
+    assert.deepEqual(changedNames(withAddedDependency('pinned-helper', pin, packageEntry('pinned-helper', exact))), ['typescript'], pin);
     assert.throws(() => checkDependencies(withAddedDependency('pinned-helper', pin, packageEntry('pinned-helper', '1.2.4'))),
-      { message: `ロックの固定依存が一致しません: node_modules/wrangler -> pinned-helper@${exact} (解決: 1.2.4)` }, pin);
+      { message: `ロックの固定依存が一致しません: node_modules/typescript -> pinned-helper@${exact} (解決: 1.2.4)` }, pin);
   }
   // 文字列でない指定は固定ピンとして扱わず、必須依存として有無を確かめる。
   assert.throws(() => checkDependencies(withAddedDependency('pinned-helper', 1)),
-    { message: 'ロックの必須依存が見つかりません: node_modules/wrangler -> pinned-helper' });
+    { message: 'ロックの必須依存が見つかりません: node_modules/typescript -> pinned-helper' });
 });
 
 test('takes the optionalDependencies spec over dependencies for the same name when checking an exact pin', () => {
   const declaredTwice = (dependency, optional) => {
     const fixture = withAddedDependency('helper', dependency, packageEntry('helper', '1.1.0'));
-    fixture.nextLock.packages['node_modules/wrangler'].optionalDependencies = { helper: optional };
+    fixture.nextLock.packages['node_modules/typescript'].optionalDependencies = { helper: optional };
     return fixture;
   };
-  assert.deepEqual(changedNames(declaredTwice('1.0.0', '^1.0.0')), ['wrangler']);
+  assert.deepEqual(changedNames(declaredTwice('1.0.0', '^1.0.0')), ['typescript']);
   assert.throws(() => checkDependencies(declaredTwice('^1.0.0', '1.0.0')),
-    { message: 'ロックの固定依存が一致しません: node_modules/wrangler -> helper@1.0.0 (解決: 1.1.0)' });
+    { message: 'ロックの固定依存が一致しません: node_modules/typescript -> helper@1.0.0 (解決: 1.1.0)' });
 });
 
 function mockNpm(fixture) {
@@ -563,14 +563,14 @@ test('checks exact registry versions, integrity, forged dependencies, and skips 
 });
 
 test('limits checkRegistry concurrency to 8 and enforces request timeout via AbortSignal', async () => {
-  const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  const fixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
   const deps = {};
   for (let i = 0; i < 11; i += 1) {
     const pkg = `sub-${i}`;
     deps[pkg] = '1.0.0';
     fixture.nextLock.packages[`node_modules/${pkg}`] = packageEntry(pkg, '1.0.0');
   }
-  fixture.nextLock.packages['node_modules/wrangler'].dependencies = deps;
+  fixture.nextLock.packages['node_modules/typescript'].dependencies = deps;
   const changes = checkDependencies(fixture);
 
   const npm = mockNpm(fixture);
@@ -592,7 +592,7 @@ test('limits checkRegistry concurrency to 8 and enforces request timeout via Abo
   assert.equal(inFlight, 0);
   assert.equal(maxInFlight, 8);
 
-  const singleFixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  const singleFixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
   const singleChanges = checkDependencies(singleFixture);
   let observedSignal = null;
   await assert.rejects(() => checkRegistry({ ...singleFixture, changes: singleChanges }, (_url, options) => {
@@ -625,63 +625,63 @@ test('checks every exact incoming edge across the entire reachable graph, includ
   assert.throws(() => checkDependencies(fixture), /固定依存が一致しません.*rolldown/);
 
   // ファミリー外の推移的パッケージでも、完全一致固定の不一致は拒否される。
-  const wranglerFixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
-  wranglerFixture.nextLock.packages['node_modules/wrangler'].dependencies = { '@cloudflare/workers-utils': '0.57.0' };
-  wranglerFixture.nextLock.packages['node_modules/@cloudflare/workers-utils'] = packageEntry('@cloudflare/workers-utils', '0.57.0', {
+  const typescriptFixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
+  typescriptFixture.nextLock.packages['node_modules/typescript'].dependencies = { '@cloudflare/workers-utils': '0.57.0' };
+  typescriptFixture.nextLock.packages['node_modules/@cloudflare/workers-utils'] = packageEntry('@cloudflare/workers-utils', '0.57.0', {
     dependencies: { undici: '7.30.2' },
   });
-  wranglerFixture.nextLock.packages['node_modules/undici'] = packageEntry('undici', '7.30.1');
-  assert.throws(() => checkDependencies(wranglerFixture), /固定依存が一致しません.*undici@7\.30\.2/);
+  typescriptFixture.nextLock.packages['node_modules/undici'] = packageEntry('undici', '7.30.1');
+  assert.throws(() => checkDependencies(typescriptFixture), /固定依存が一致しません.*undici@7\.30\.2/);
 });
 
 test('validates exact prerelease pins against the nearest nested package, not the hoisted package', () => {
-  const fixture = updateFixture({ name: 'wrangler', from: '4.155.0', to: '4.162.0' });
-  fixture.previousLock.packages['node_modules/wrangler'].dependencies = { miniflare: '5.0.0-beta.1' };
-  fixture.nextLock.packages['node_modules/wrangler'].dependencies = { miniflare: '5.0.0-beta.2' };
+  const fixture = updateFixture({ name: 'typescript', from: '4.155.0', to: '4.162.0' });
+  fixture.previousLock.packages['node_modules/typescript'].dependencies = { miniflare: '5.0.0-beta.1' };
+  fixture.nextLock.packages['node_modules/typescript'].dependencies = { miniflare: '5.0.0-beta.2' };
   for (const lock of [fixture.previousLock, fixture.nextLock]) {
     lock.packages['node_modules/miniflare'] = packageEntry('miniflare', '5.0.0-beta.2');
   }
-  fixture.previousLock.packages['node_modules/wrangler/node_modules/miniflare'] = packageEntry('miniflare', '5.0.0-beta.1');
-  fixture.nextLock.packages['node_modules/wrangler/node_modules/miniflare'] = packageEntry('miniflare', '5.0.0-beta.2');
-  assert.deepEqual(changedNames(fixture), ['wrangler']);
-  fixture.nextLock.packages['node_modules/wrangler/node_modules/miniflare'] = packageEntry('miniflare', '5.0.0-beta.3');
+  fixture.previousLock.packages['node_modules/typescript/node_modules/miniflare'] = packageEntry('miniflare', '5.0.0-beta.1');
+  fixture.nextLock.packages['node_modules/typescript/node_modules/miniflare'] = packageEntry('miniflare', '5.0.0-beta.2');
+  assert.deepEqual(changedNames(fixture), ['typescript']);
+  fixture.nextLock.packages['node_modules/typescript/node_modules/miniflare'] = packageEntry('miniflare', '5.0.0-beta.3');
   assert.throws(() => checkDependencies(fixture), /固定依存が一致しません.*miniflare/);
 });
 
 test('resolves a deeply nested dependency through each ancestor in turn before the hoisted package', () => {
-  const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  const fixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
   for (const lock of [fixture.previousLock, fixture.nextLock]) lock.packages['node_modules/z'] = packageEntry('z', '2.0.0');
   const packages = fixture.nextLock.packages;
-  packages['node_modules/wrangler'].dependencies = { x: '1.0.0' };
-  packages['node_modules/wrangler/node_modules/x'] = packageEntry('x', '1.0.0', { dependencies: { y: '1.0.0' } });
-  packages['node_modules/wrangler/node_modules/x/node_modules/y'] = packageEntry('y', '1.0.0', { dependencies: { z: '3.0.0' } });
+  packages['node_modules/typescript'].dependencies = { x: '1.0.0' };
+  packages['node_modules/typescript/node_modules/x'] = packageEntry('x', '1.0.0', { dependencies: { y: '1.0.0' } });
+  packages['node_modules/typescript/node_modules/x/node_modules/y'] = packageEntry('y', '1.0.0', { dependencies: { z: '3.0.0' } });
   // y の要求する z は、y の直下ではなく、親の x の直下にある。
-  packages['node_modules/wrangler/node_modules/x/node_modules/z'] = packageEntry('z', '3.0.0');
-  assert.deepEqual(changedNames(fixture), ['wrangler']);
-  packages['node_modules/wrangler/node_modules/x/node_modules/z'] = packageEntry('z', '3.0.1');
+  packages['node_modules/typescript/node_modules/x/node_modules/z'] = packageEntry('z', '3.0.0');
+  assert.deepEqual(changedNames(fixture), ['typescript']);
+  packages['node_modules/typescript/node_modules/x/node_modules/z'] = packageEntry('z', '3.0.1');
   assert.throws(() => checkDependencies(fixture), {
-    message: 'ロックの固定依存が一致しません: node_modules/wrangler/node_modules/x/node_modules/y -> z@3.0.0 (解決: 3.0.1)',
+    message: 'ロックの固定依存が一致しません: node_modules/typescript/node_modules/x/node_modules/y -> z@3.0.0 (解決: 3.0.1)',
   });
 });
 
 test('rejects mutating or deleting a shared hoisted dependency pinned or required by a sibling direct dependency', () => {
   function sharedHoistedFixture() {
-    const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+    const fixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
     for (const manifest of [fixture.previousManifest, fixture.nextManifest]) {
       manifest.devDependencies['@cloudflare/vite-plugin'] = '1.70.1';
     }
     for (const lock of [fixture.previousLock, fixture.nextLock]) {
       lock.packages[''].devDependencies['@cloudflare/vite-plugin'] = '1.70.1';
       lock.packages['node_modules/@cloudflare/vite-plugin'] = packageEntry('@cloudflare/vite-plugin', '1.70.1', {
-        dependencies: { wrangler: '4.162.0', unenv: '2.0.0-rc.24', 'shared-range': '^1.0.0' },
+        dependencies: { typescript: '4.162.0', unenv: '2.0.0-rc.24', 'shared-range': '^1.0.0' },
       });
-      lock.packages['node_modules/@cloudflare/vite-plugin/node_modules/wrangler'] = packageEntry('wrangler', '4.162.0', {
+      lock.packages['node_modules/@cloudflare/vite-plugin/node_modules/typescript'] = packageEntry('typescript', '4.162.0', {
         dependencies: { esbuild: '0.28.2' },
       });
       lock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.2', { hasInstallScript: true });
       lock.packages['node_modules/unenv'] = packageEntry('unenv', '2.0.0-rc.24');
       lock.packages['node_modules/shared-range'] = packageEntry('shared-range', '1.2.0');
-      lock.packages['node_modules/wrangler'].dependencies = {
+      lock.packages['node_modules/typescript'].dependencies = {
         esbuild: '0.28.2',
         unenv: '2.0.0-rc.24',
         'shared-range': '^1.0.0',
@@ -690,40 +690,40 @@ test('rejects mutating or deleting a shared hoisted dependency pinned or require
     return fixture;
   }
 
-  // 対になる正例: 新しい版を wrangler の下にネストすれば、兄弟のホイスティングされた完全一致固定は保たれる。
+  // 対になる正例: 新しい版を typescript の下にネストすれば、兄弟のホイスティングされた完全一致固定は保たれる。
   const nestedUpdate = sharedHoistedFixture();
-  nestedUpdate.nextLock.packages['node_modules/wrangler'].dependencies.esbuild = '0.28.3';
-  nestedUpdate.nextLock.packages['node_modules/wrangler/node_modules/esbuild'] = packageEntry('esbuild', '0.28.3', { hasInstallScript: true });
-  assert.deepEqual(checkDependencies(nestedUpdate), [{ name: 'wrangler', from: '4.162.0', to: '4.167.0' }]);
+  nestedUpdate.nextLock.packages['node_modules/typescript'].dependencies.esbuild = '0.28.3';
+  nestedUpdate.nextLock.packages['node_modules/typescript/node_modules/esbuild'] = packageEntry('esbuild', '0.28.3', { hasInstallScript: true });
+  assert.deepEqual(checkDependencies(nestedUpdate), [{ name: 'typescript', from: '4.162.0', to: '4.167.0' }]);
 
-  // ホイスティングされた esbuild をその場で書き換えると、@cloudflare/vite-plugin/node_modules/wrangler の完全一致固定に違反する。
+  // ホイスティングされた esbuild をその場で書き換えると、@cloudflare/vite-plugin/node_modules/typescript の完全一致固定に違反する。
   const mutatedHoisted = sharedHoistedFixture();
-  mutatedHoisted.nextLock.packages['node_modules/wrangler'].dependencies.esbuild = '0.28.3';
+  mutatedHoisted.nextLock.packages['node_modules/typescript'].dependencies.esbuild = '0.28.3';
   mutatedHoisted.nextLock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.3', { hasInstallScript: true });
   assert.throws(() => checkDependencies(mutatedHoisted), /固定依存が一致しません.*esbuild@0\.28\.2/);
 
   // ホイスティングされた完全一致固定の unenv を消すと、@cloudflare/vite-plugin の完全一致固定に違反する。
   const deletedExact = sharedHoistedFixture();
-  delete deletedExact.nextLock.packages['node_modules/wrangler'].dependencies.unenv;
+  delete deletedExact.nextLock.packages['node_modules/typescript'].dependencies.unenv;
   delete deletedExact.nextLock.packages['node_modules/unenv'];
   assert.throws(() => checkDependencies(deletedExact), /固定依存が一致しません.*unenv@2\.0\.0-rc\.24/);
 
   // ホイスティングされた範囲指定の shared-range を消すと、@cloudflare/vite-plugin の必須依存が壊れる。
   const deletedRange = sharedHoistedFixture();
-  delete deletedRange.nextLock.packages['node_modules/wrangler'].dependencies['shared-range'];
+  delete deletedRange.nextLock.packages['node_modules/typescript'].dependencies['shared-range'];
   delete deletedRange.nextLock.packages['node_modules/shared-range'];
   assert.throws(() => checkDependencies(deletedRange), /必須依存が見つかりません.*shared-range/);
 });
 
 test('aborts in-flight requests and stops dispatching queued packages immediately on first checkRegistry failure', async () => {
-  const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  const fixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
   const deps = {};
   for (let i = 0; i < 20; i += 1) {
     const pkg = `sub-${i}`;
     deps[pkg] = '1.0.0';
     fixture.nextLock.packages[`node_modules/${pkg}`] = packageEntry(pkg, '1.0.0');
   }
-  fixture.nextLock.packages['node_modules/wrangler'].dependencies = deps;
+  fixture.nextLock.packages['node_modules/typescript'].dependencies = deps;
   const changes = checkDependencies(fixture);
 
   let totalCalls = 0;
@@ -757,8 +757,8 @@ test('aborts in-flight requests and stops dispatching queued packages immediatel
 
 test('enforces the 2000 lockfile packages boundary on both before and after lockfiles', () => {
   function fixtureWithLockSize(beforeTotal, afterTotal) {
-    const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
-    // '' と node_modules/wrangler ですでに 2 エントリーを使っている。
+    const fixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
+    // '' と node_modules/typescript ですでに 2 エントリーを使っている。
     const commonUnchanged = Math.min(beforeTotal, afterTotal) - 2;
     for (let i = 0; i < commonUnchanged; i += 1) {
       const entry = packageEntry(`pad-${i}`, '1.0.0');
@@ -773,7 +773,7 @@ test('enforces the 2000 lockfile packages boundary on both before and after lock
         deps[pkg] = '1.0.0';
         fixture.nextLock.packages[`node_modules/${pkg}`] = packageEntry(pkg, '1.0.0');
       }
-      fixture.nextLock.packages['node_modules/wrangler'].dependencies = deps;
+      fixture.nextLock.packages['node_modules/typescript'].dependencies = deps;
     } else if (beforeTotal > afterTotal) {
       const extra = beforeTotal - afterTotal;
       const deps = {};
@@ -782,27 +782,27 @@ test('enforces the 2000 lockfile packages boundary on both before and after lock
         deps[pkg] = '1.0.0';
         fixture.previousLock.packages[`node_modules/${pkg}`] = packageEntry(pkg, '1.0.0');
       }
-      fixture.previousLock.packages['node_modules/wrangler'].dependencies = deps;
+      fixture.previousLock.packages['node_modules/typescript'].dependencies = deps;
     }
     assert.equal(Object.keys(fixture.previousLock.packages).length, beforeTotal);
     assert.equal(Object.keys(fixture.nextLock.packages).length, afterTotal);
     return fixture;
   }
 
-  assert.deepEqual(changedNames(fixtureWithLockSize(2000, 2000)), ['wrangler']);
+  assert.deepEqual(changedNames(fixtureWithLockSize(2000, 2000)), ['typescript']);
   assert.throws(() => checkDependencies(fixtureWithLockSize(2000, 2001)), /大きすぎます/);
   assert.throws(() => checkDependencies(fixtureWithLockSize(2001, 2000)), /大きすぎます/);
 });
 
 test('allows deleting oldReachable transitive entries, rejects unreachable deletions or dropped edits, and skips deleted paths in checkRegistry', async () => {
-  const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
-  fixture.previousLock.packages['node_modules/wrangler'].dependencies = { 'old-dep': '1.0.0' };
+  const fixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
+  fixture.previousLock.packages['node_modules/typescript'].dependencies = { 'old-dep': '1.0.0' };
   fixture.previousLock.packages['node_modules/old-dep'] = packageEntry('old-dep', '1.0.0');
   fixture.previousLock.packages['node_modules/unrelated-existing'] = packageEntry('unrelated-existing', '1.0.0');
   fixture.nextLock.packages['node_modules/unrelated-existing'] = fixture.previousLock.packages['node_modules/unrelated-existing'];
 
   const changes = checkDependencies(fixture);
-  assert.deepEqual(changes, [{ name: 'wrangler', from: '4.162.0', to: '4.167.0' }]);
+  assert.deepEqual(changes, [{ name: 'typescript', from: '4.162.0', to: '4.167.0' }]);
 
   const fetched = [];
   const npm = mockNpm(fixture);
@@ -811,7 +811,7 @@ test('allows deleting oldReachable transitive entries, rejects unreachable delet
     fetched.push(`${pkg}@${version}`);
     return npm(url, options);
   });
-  assert.deepEqual(fetched, ['wrangler@4.167.0']);
+  assert.deepEqual(fetched, ['typescript@4.167.0']);
 
   // oldReachable に無かったエントリーの削除は拒否される。
   const unreachableDeletion = structuredClone(fixture);
@@ -843,7 +843,7 @@ test('rejects transitive entries with inBundle, link, or mismatched name while a
 // npm はロックの hasInstallScript を真偽として読むので、true 以外の真値もスクリプトありとして拒否する。link と inBundle も同じく真偽で見る。
 test('rejects a newly added transitive entry whose hasInstallScript, link, or inBundle is a truthy non-boolean, or whose name is a truthy non-string', () => {
   const helper = (fields) => withAddedDependency('helper', '1.0.0', packageEntry('helper', '1.0.0', fields));
-  assert.deepEqual(changedNames(helper({ name: 'helper', hasInstallScript: false, link: false, inBundle: false })), ['wrangler']);
+  assert.deepEqual(changedNames(helper({ name: 'helper', hasInstallScript: false, link: false, inBundle: false })), ['typescript']);
   for (const fields of [
     { hasInstallScript: 1 }, { hasInstallScript: 'true' }, { link: 1 }, { inBundle: 1 }, { name: 1 }, { name: ['helper'] },
   ]) {
@@ -918,10 +918,10 @@ test('verifies every checkRegistry metadata field including dist, dependency fie
   }
 
   // ロックファイルの hasInstallScript: true が、公開メタデータのインストール指標と一致しなければならないことを確認する。
-  const installFixture = updateFixture({ name: 'wrangler', from: '4.155.0', to: '4.162.0' });
-  installFixture.previousLock.packages['node_modules/wrangler'].dependencies = { esbuild: '0.28.2' };
+  const installFixture = updateFixture({ name: 'typescript', from: '4.155.0', to: '4.162.0' });
+  installFixture.previousLock.packages['node_modules/typescript'].dependencies = { esbuild: '0.28.2' };
   installFixture.previousLock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.2', { hasInstallScript: true });
-  installFixture.nextLock.packages['node_modules/wrangler'].dependencies = { esbuild: '0.28.3' };
+  installFixture.nextLock.packages['node_modules/typescript'].dependencies = { esbuild: '0.28.3' };
   installFixture.nextLock.packages['node_modules/esbuild'] = packageEntry('esbuild', '0.28.3', { hasInstallScript: true });
   const installChanges = checkDependencies(installFixture);
 
@@ -1150,11 +1150,11 @@ test('accepts on a changed lock entry only the fields the policy checks or leave
     dev: true, optional: true, devOptional: true, peer: true,
     license: 'MIT', funding: { url: 'https://example.com/fund' }, deprecated: 'use another package',
   };
-  assert.deepEqual(changedNames(helper(accepted)), ['wrangler']);
+  assert.deepEqual(changedNames(helper(accepted)), ['typescript']);
   // docs/operations.md が「照合せずに認める」と書く項目は、それだけを持つエントリーでも通る。
   const unchecked = operationsDocNames(/(依存の種別（.+?）と表示用の項目（.+?）)は、照合せずに認めます/);
   assert.ok(unchecked.length > 0);
-  for (const field of unchecked) assert.deepEqual(changedNames(helper({ [field]: true })), ['wrangler'], field);
+  for (const field of unchecked) assert.deepEqual(changedNames(helper({ [field]: true })), ['typescript'], field);
   // docs/operations.md が名前で挙げる項目（照合する対応環境と deprecated、照合せずに認める項目）を除くと、
   // 残るのは docs/operations.md が文章で説明している照合の項目だけになる。
   const named = [...operationsDocNames(operationsDocComparedFields), ...unchecked];
@@ -1198,15 +1198,15 @@ test('accepts on a changed lock entry only the fields the policy checks or leave
 
   // 入れ子の位置にあるエントリーにも同じ検査を掛ける。
   const nested = withAddedDependency('helper', '1.0.0');
-  nested.nextLock.packages['node_modules/wrangler/node_modules/helper'] = packageEntry('helper', '1.0.0', { config: { port: '8080' } });
+  nested.nextLock.packages['node_modules/typescript/node_modules/helper'] = packageEntry('helper', '1.0.0', { config: { port: '8080' } });
   assert.throws(() => checkDependencies(nested),
-    { message: 'ロックのエントリーに照合できない項目があります: node_modules/wrangler/node_modules/helper ("config")' });
+    { message: 'ロックのエントリーに照合できない項目があります: node_modules/typescript/node_modules/helper ("config")' });
 
   // 更新するパッケージ自身のエントリーにも同じ検査を掛ける。
   const updated = withAddedDependency('helper', '1.0.0', packageEntry('helper', '1.0.0'));
-  updated.nextLock.packages['node_modules/wrangler'].scripts = { postinstall: 'node install.js' };
+  updated.nextLock.packages['node_modules/typescript'].scripts = { postinstall: 'node install.js' };
   assert.throws(() => checkDependencies(updated),
-    { message: 'ロックのエントリーに照合できない項目があります: node_modules/wrangler ("scripts")' });
+    { message: 'ロックのエントリーに照合できない項目があります: node_modules/typescript ("scripts")' });
 });
 
 // updateFixture に、同じ PR で上がる開発依存をもう 1 件足す。
@@ -1401,13 +1401,13 @@ test('rejects an e2e update whose top-level @e2e-dev/core is held only by the pe
 });
 
 test('rejects an entry nested under the updated tool that its dependency graph does not reach', () => {
-  const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
-  fixture.nextLock.packages['node_modules/wrangler/node_modules/stray'] = packageEntry('stray', '1.0.0');
+  const fixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
+  fixture.nextLock.packages['node_modules/typescript/node_modules/stray'] = packageEntry('stray', '1.0.0');
   assert.throws(() => checkDependencies(fixture), {
-    message: '対象ツールの依存グラフ・許可範囲外の変更: node_modules/wrangler/node_modules/stray',
+    message: '対象ツールの依存グラフ・許可範囲外の変更: node_modules/typescript/node_modules/stray',
   });
-  fixture.nextLock.packages['node_modules/wrangler'].dependencies = { stray: '1.0.0' };
-  assert.deepEqual(checkDependencies(fixture), [{ name: 'wrangler', from: '4.162.0', to: '4.167.0' }]);
+  fixture.nextLock.packages['node_modules/typescript'].dependencies = { stray: '1.0.0' };
+  assert.deepEqual(checkDependencies(fixture), [{ name: 'typescript', from: '4.162.0', to: '4.167.0' }]);
 });
 
 // 許可の一覧を判定のコードから読むと誤りを検出できないので、docs/operations.md と .github/dependabot.yml から読む。
@@ -1503,9 +1503,9 @@ test('checks npm registry metadata for every changed entry of both group members
 
 test('checks every lock entry that shares a name and version against the npm metadata fetched once for them', async () => {
   // 最上位の shared@1.0.0 とは別に、first と second の下にそれぞれ shared@2.0.0 が入る。
-  const fixture = updateFixture({ name: 'wrangler', from: '4.162.0', to: '4.167.0' });
+  const fixture = updateFixture({ name: 'typescript', from: '4.162.0', to: '4.167.0' });
   const packages = fixture.nextLock.packages;
-  packages['node_modules/wrangler'].dependencies = { first: '1.0.0', second: '1.0.0', shared: '^1.0.0' };
+  packages['node_modules/typescript'].dependencies = { first: '1.0.0', second: '1.0.0', shared: '^1.0.0' };
   packages['node_modules/shared'] = packageEntry('shared', '1.0.0');
   for (const parent of ['first', 'second']) {
     packages[`node_modules/${parent}`] = packageEntry(parent, '1.0.0', { dependencies: { shared: '2.0.0' } });
@@ -1515,7 +1515,7 @@ test('checks every lock entry that shares a name and version against the npm met
   const fetched = [];
   const npm = mockNpmFromLock(structuredClone(fixture.nextLock), fetched);
   await checkRegistry({ ...fixture, changes: checkDependencies(fixture) }, npm);
-  assert.deepEqual(fetched.sort(), ['first@1.0.0', 'second@1.0.0', 'shared@1.0.0', 'shared@2.0.0', 'wrangler@4.167.0']);
+  assert.deepEqual(fetched.sort(), ['first@1.0.0', 'second@1.0.0', 'shared@1.0.0', 'shared@2.0.0', 'typescript@4.167.0']);
 
   for (const [label, path, mutate] of [
     ['integrity of the second entry', 'node_modules/second/node_modules/shared', (entry) => { entry.integrity = integrity('forged'); }],
