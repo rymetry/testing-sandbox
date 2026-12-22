@@ -42,11 +42,11 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 
 1. 起動時の環境変数（空にすると、ファイルの値も使わず送信を無効にする）
 2. `.dev.vars.<mode>`、このファイルがなければ `.dev.vars`
-3. `.env.<mode>.local`、`.env.<mode>`、`.env.local`、`.env`（2 のファイルが 1 つでもあれば読まない）
+3. `.env.<mode>.local`、`.env.<mode>`、`.env.local`、`.env`（2 のファイルが 1 つでもあれば、送信先には使わない）
 
 `<mode>` は、`npm run dev` では起動時の mode（既定は `development`）、`npm run preview` ではビルド時の mode（既定は `production`）です。ファイルの値は、どちらも起動時に読みます（起動中の変更は、`npm run dev` だけが反映します）。これらのファイルは Git の対象外です。
 
-- `.env` 系のファイルを使わせたくないときは、空の `.dev.vars` を置きます。`CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false` は効きません。
+- `.env` 系のファイルを送信先に使わせたくないときは、空の `.dev.vars` を置きます。`CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false` は効きません。
 - `.env` 系のファイルに書いた `${変数}` は、起動元に同じ名前の環境変数があると、その値に置き換わります。送信先を固定するときは、URL を直接書きます。
 
 ## テストスイートから使う
