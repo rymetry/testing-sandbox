@@ -110,7 +110,7 @@ bash .github/scripts/install-pre-push.sh
 | **Antigravity** | `AGENTS.md` を直接読む | `.agents/skills/` を直接読む | `.agents/hooks.json` |
 
 - コマンド実行前の hook は、`E2E_TELEMETRY_DISABLED=1` か `DO_NOT_TRACK=1` を付けずに `e2e`・`e2e-web` を直接起動するコマンドを止めます。`bash -c 'npx e2e run'` のように、引用符で囲んで別のシェルに渡したコマンドは調べません。判定には `jq` が必要で、`jq` がない環境では止めずに通します。
-- 終了時の hook（`stop-verify.sh`）は、未追跡ファイルとステージも含めてコンフリクトマーカーを探し、残っていれば終了を 1 回止めます。次の終了時は警告だけを表示します。再度の終了かどうかの判定に `jq` を使うので、`jq` がない環境では最初から警告だけになります。Claude Code と Codex で動き、Antigravity には配線していません。
+- 終了時の hook（`stop-verify.sh`）は、セッションの作業フォルダーがあるリポジトリ（ワークツリーならそのワークツリー）を対象に、未追跡ファイルとステージも含めてコンフリクトマーカーを探し、残っていれば終了を 1 回止めます。次の終了時は警告だけを表示します。作業フォルダーと、再度の終了かどうかの判定に `jq` を使います。`jq` がない環境では、hook の起動場所を検査し、終了のたびに警告だけを表示します。Claude Code と Codex で動き、Antigravity には配線していません。
 - スキルを足すときは `.agents/skills/<名前>/SKILL.md` を作り、`.claude/skills/<名前>` に `../../.agents/skills/<名前>` への相対シンボリックリンクを張ります。
 - パッケージ同梱のスキル（`e2e` の `e2e`、`@mizchi/mutator` の `mutator`・`mutation-test-loop`）は `bash .github/scripts/sync-skills.sh` で `.agents/skills/<名前>/` と `.claude/skills/<名前>` に写し、`bash .github/scripts/sync-skills.sh --check` で差分がないことを確かめます。
 
