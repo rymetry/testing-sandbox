@@ -76,11 +76,11 @@ Git の `pre-push` hook が、`main` への直接 push を止めます。人と�
 bash .github/scripts/install-pre-push.sh
 ```
 
-`pre-push: 有効` と表示されれば導入できています。後から確かめるときは `--check` を付けます。
+`pre-push: 有効` と、対象のリポジトリのパスが表示されれば導入できています。後から確かめるときは `--check` を付けます。
 
 - 正本は [`.agents/hooks/pre-push`](.agents/hooks/pre-push) です。Git の hooks ディレクトリへコピーするので、同じ clone のどのブランチと worktree でも動きます（worktree ごとに `core.hooksPath` を変えている場合を除く）。
 - 更新先に `main` があれば、通常の更新・強制更新・削除のどれでも、その送信先への push 全体を止めます（`pushurl` が複数あれば、送信先ごとに判定します）。`remote.<name>.mirror` が有効なリモートへの push も止めます。
-- 既存の `pre-push` や `core.hooksPath` は上書きせず、理由を表示して終了コード 1 を返します。既存の hook と併用するときは、両方に同じ引数（`"$@"`）と標準入力を渡し、どちらかが失敗したら push を止めるよう手動で統合してください。`core.hooksPath` の指定先をほかのリポジトリと共有しているなら、このリポジトリのときだけ呼び出します。そうしないと、ほかのリポジトリの `main` への push も止まります。
+- 導入と確認の対象は、スクリプトを置いたリポジトリだけです。`GIT_DIR`・`GIT_WORK_TREE`・`GIT_COMMON_DIR` が残るシェルでは、Git が別のリポジトリの hook を使うことがあります。`unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR` を実行してから、`git rev-parse --git-path hooks/pre-push` で参照先を確かめてください。
 - 正本を更新したときは、`git rev-parse --git-path hooks/pre-push` が示す以前のコピーを退避してから、もう一度導入します。
 
 次の push は止められないので、GitHub のブランチ保護も併用します。
@@ -88,6 +88,15 @@ bash .github/scripts/install-pre-push.sh
 - `git push --no-verify`、`git send-pack`、実行時に `core.hooksPath` を変えた push（Git がこの hook を呼びません）
 - 明示的な `git push --mirror` による、リモートにしかない `main` の削除（Git が hook に知らせないことがあります）
 - 導入していない clone からの push
+
+### 既存の hook と競合したとき
+
+既存の `pre-push` や `core.hooksPath` は上書きせず、理由を表示して終了コード 1 を返します。次の手順で、手動で導入してください。
+
+1. `git config --show-origin --get core.hooksPath` で設定元を確かめます。未設定なら、配置先は `git rev-parse --git-path hooks/pre-push` で分かります。
+2. 独自の hooks ディレクトリに `pre-push` がなければ、正本を `pre-push` としてコピーし、実行権限を付けます。ほかのリポジトリと共有する場所には直接置かず、このリポジトリのときだけ呼び出します。直接置くと、ほかのリポジトリの `main` への push も止まります。
+3. 既存の hook があれば退避し、両方に同じ引数（`"$@"`）と標準入力の全行を渡すように統合します。どちらかが失敗したら push を止めてください。
+4. `core.hooksPath` の指定先に置いた hook や、統合した hook は、`--check` では未導入と表示されます。テスト用のリモートで、既存の処理が動くことと、`main` への更新が拒否されることを確かめてください。
 
 ## AI エージェントの設定
 

@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# cd が移動先を出力し、root に混ざるのを防ぐ。
+# 利用者の CDPATH や除外設定で、検査の結果を変えない。
 unset CDPATH
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+export XDG_CONFIG_HOME="$tmp/config"
 # 呼び出し元の Git の環境変数を引き継ぐと、外部のリポジトリを変更することがある。
 unset ${!GIT_@}
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
-# 利用者の既定の ignore ファイル（git/ignore）を読ませない。
-export XDG_CONFIG_HOME="$tmp"
 export GIT_AUTHOR_NAME=Tester GIT_AUTHOR_EMAIL=test@example.org
 export GIT_COMMITTER_NAME=Tester GIT_COMMITTER_EMAIL=test@example.org
 remote="$tmp/remote.git"
@@ -81,8 +80,7 @@ old=$(git rev-parse HEAD)
 mkdir -p .agents/hooks .github/scripts
 cp "$root/$source_hook" "$source_hook"
 cp "$root/$installer" "$installer"
-cp "$root/.gitattributes" .
-git add .agents .github .gitattributes
+git add .agents .github
 git commit -qm 'publish release'
 release=$(git rev-parse HEAD)
 
@@ -168,16 +166,18 @@ for scenario in existing custom; do
     reason=core.hooksPath
     inactive "$reason"
     GIT_CONFIG=/dev/null inactive "$reason"
+    grep -q '共有する場所には直接置かない' "$tmp/log" || fail 'shared hooks directory instructions'
     [[ ! -e "$hook" ]] || fail 'installed in custom hooks directory'
   else
     reason=既存
   fi
   cp "$tmp/recorder" "$hook"
   chmod +x "$hook"
-  inactive "$reason"
-  grep -q '手動' "$tmp/log" && grep -q '引数.*標準入力' "$tmp/log" || fail "manual instructions: $scenario"
-  inactive "$reason" --check
-  cmp "$tmp/recorder" "$hook"
+  for option in '' --check; do
+    inactive "$reason" ${option:+"$option"}
+    grep -q '手動' "$tmp/log" && grep -q '同じ引数と標準入力' "$tmp/log" || fail "manual instructions: $scenario"
+    cmp "$tmp/recorder" "$hook"
+  done
   : >"$record"
   allow "refs/heads/$scenario" "$release" origin "HEAD:refs/heads/$scenario"
   grep -q " refs/heads/$scenario " "$record" || fail "existing hook did not read stdin: $scenario"
@@ -185,17 +185,17 @@ done
 [[ "$(git config core.hooksPath)" == custom-hooks ]] || fail 'changed core.hooksPath'
 
 # 未設定と確認した直後に core.hooksPath が変わる場合を再現する。
-shared="$tmp/shared"
-real_git=$(command -v git)
+shared="$tmp/shared/hooks"
+export shared real_git=$(command -v git) real_mkdir=$(command -v mkdir) real_mktemp=$(command -v mktemp)
 git clone -q "$tmp/clone" "$tmp/race"
 cd "$tmp/race"
-mkdir "$shared" "$tmp/bin"
-cat >"$tmp/bin/git" <<EOF
+mkdir -p "$shared" "$tmp/bin"
+cat >"$tmp/bin/git" <<'EOF'
 #!/bin/sh
-"$real_git" "\$@"
-status=\$?
-case "\$*" in *core.hooksPath*) "$real_git" config core.hooksPath "$shared" ;; esac
-exit "\$status"
+"$real_git" "$@"
+status=$?
+case "$*" in *core.hooksPath*) "$real_git" config core.hooksPath "$shared" ;; esac
+exit "$status"
 EOF
 chmod +x "$tmp/bin/git"
 PATH="$tmp/bin:$PATH" inactive '参照していません'
@@ -205,40 +205,125 @@ PATH="$tmp/bin:$PATH" inactive '参照していません'
 # hooks がないと確認した直後に、共有先へのリンクが作られる場合を再現する。
 git clone -q --template= "$tmp/clone" "$tmp/link"
 cd "$tmp/link"
-cat >"$tmp/bin/mkdir" <<EOF
+cat >"$tmp/bin/mkdir" <<'EOF'
 #!/bin/sh
-[ -e "$tmp/link/.git/hooks" ] || ln -s "$shared" "$tmp/link/.git/hooks"
-exec "$(command -v mkdir)" "\$@"
+[ -e hooks ] || ln -s "$shared" hooks
+exec "$real_mkdir" "$@"
 EOF
 chmod +x "$tmp/bin/mkdir"
 rm "$tmp/bin/git"
 PATH="$tmp/bin:$PATH" inactive '作成できません'
 [[ -L .git/hooks && -z "$(ls -A "$shared")" ]] || fail 'installed through hooks link'
 
-# 現在地や環境変数から外側のリポジトリをたどれる場合も、対象に導入する。
-nested="$tmp/parent/nested"
-git init -q "$tmp/parent"
-git clone -q "$tmp/clone" "$nested"
-ln -s .github/scripts "$nested/linked"
-install_nested() {
-  cd "$1"
-  shift
-  env "$@" bash "$nested/$installer"
-  env "$@" bash "$nested/$installer" --check
-  [[ -x "$nested/.git/hooks/pre-push" && ! -e "$tmp/parent/.git/hooks/pre-push" ]] ||
-    fail "installed in the enclosing repository: $PWD $*"
-  rm "$nested/.git/hooks/pre-push"
-}
-install_nested "$nested/.github" GIT_DIR=../.git GIT_WORK_TREE=..
-install_nested "$nested/.github" GIT_DIR=../.git GIT_WORK_TREE="$nested"
-install_nested "$nested" CDPATH=..
-install_nested "$nested/linked"
+# リンク先が同じ Git ディレクトリの中でも、書き込まない。
+git clone -q --template= "$tmp/clone" "$tmp/adjacent"
+cd "$tmp/adjacent"
+mkdir .git/adjacent
+cat >"$tmp/bin/mkdir" <<'EOF'
+#!/bin/sh
+[ -e hooks ] || ln -s adjacent hooks
+exec "$real_mkdir" "$@"
+EOF
+PATH="$tmp/bin:$PATH" inactive '作成できません'
+[[ -L .git/hooks && -z "$(ls -A .git/adjacent)" ]] || fail 'installed through adjacent hooks link'
 
-# 改行を CRLF に変える設定の clone でも導入できる。
+# リンクを通って移動した直後に、リンクが通常のディレクトリに替わる場合を再現する。
+rm .git/hooks
+(
+  cd() {
+    builtin cd "$@" || return
+    if [[ "$1" == ./hooks ]]; then rm "$OLDPWD/hooks" && "$real_mkdir" "$OLDPWD/hooks"; fi
+  }
+  export -f cd
+  PATH="$tmp/bin:$PATH" inactive '作成できません'
+)
+[[ ! -L .git/hooks && -z "$(ls -A .git/adjacent)" ]] || fail 'installed in the previous link target'
+
+# 書き込み先を確認したあとで hooks がリンクに替わったら、有効と表示しない。
+rm "$tmp/bin/mkdir"
+rmdir .git/adjacent
+cat >"$tmp/bin/mktemp" <<'EOF'
+#!/bin/sh
+mv ../hooks ../adjacent && ln -s adjacent ../hooks
+exec "$real_mktemp" "$@"
+EOF
+chmod +x "$tmp/bin/mktemp"
+PATH="$tmp/bin:$PATH" inactive 'シンボリックリンク'
+[[ -L .git/hooks ]] || fail 'hooks was not replaced during installation'
+
+# 正本を持つリポジトリの中にある Git 管理外の写しから、外側のリポジトリに導入しない。
+git clone -q "$tmp/clone" "$tmp/outer"
+mkdir -p "$tmp/outer/copy/.agents/hooks" "$tmp/outer/copy/.github/scripts"
+cd "$tmp/outer/copy"
+cp "../$source_hook" "$source_hook"
+cp "../$installer" "$installer"
+inactive '.github/scripts/ にありません'
+[[ ! -e ../.git/hooks/pre-push ]] || fail 'installed in the enclosing repository'
+ln -f "../$installer" "$installer"
+inactive '.github/scripts/ にありません'
+[[ ! -e ../.git/hooks/pre-push ]] || fail 'installed by a hard link in the enclosing repository'
+cd ..
+for directory in tmp/scripts $'.github/scripts\n'; do
+  mkdir -p "$directory"
+  cp "$installer" "$directory/"
+  installer="$directory/install-pre-push.sh" inactive '.github/scripts/ にありません'
+  [[ ! -e .git/hooks/pre-push ]] || fail "installed by a copy in $directory"
+done
+
+ln -s .github/scripts ./-alias
+bash -- -alias/install-pre-push.sh
+[[ -x .git/hooks/pre-push ]] || fail 'not installed through an alias of .github/scripts'
+
+# 呼び出し元の Git の環境変数が何を指していても、スクリプトのあるリポジトリだけを対象にする。
+git clone -q "$tmp/clone" "$tmp/enclosing"
+git clone -q "$tmp/clone" "$tmp/enclosing/inner"
+cd "$tmp/enclosing/inner/.agents"
+for variables in 'GIT_DIR=../.git GIT_WORK_TREE=..' 'GIT_DIR=../../.git GIT_WORK_TREE=..' GIT_COMMON_DIR=../../.git; do
+  export $variables
+  installer="../$installer" inactive 'ありません' --check
+  bash "../$installer" >"$tmp/log" 2>&1
+  grep -q '^注意: GIT_DIR' "$tmp/log" && grep -Fq "リポジトリ: $(cd .. && pwd -P)" "$tmp/log" || fail "missing notice: $variables"
+  grep -Fq 'pre-push: 有効' "$tmp/log" || fail "missing active status: $variables"
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+  [[ -x ../.git/hooks/pre-push && ! -e ../../.git/hooks/pre-push ]] || fail "installed according to $variables"
+  rm ../.git/hooks/pre-push
+done
+# 利用者の CDPATH があっても、cd が外側のリポジトリに移動しないこと。
+cd ..
+CDPATH=.. bash "$installer"
+[[ -x .git/hooks/pre-push && ! -e ../.git/hooks/pre-push ]] || fail 'installed according to CDPATH'
+
+# CRLF に変換した clone を更新すると、内容が同じ正本は CRLF のまま残る。動かない hook を導入しないこと。
 git clone -q -c core.autocrlf=true "$tmp/clone" "$tmp/crlf"
+cp "$root/.gitattributes" "$tmp/clone/"
+echo '# updated' >>"$tmp/clone/$installer"
+git -C "$tmp/clone" add .gitattributes "$installer"
+git -C "$tmp/clone" commit -qm 'add attributes'
 cd "$tmp/crlf"
+git pull -q --ff-only
+inactive CRLF --check
+inactive CRLF
+[[ ! -e .git/hooks/pre-push ]] || fail 'installed a hook with CRLF'
+
+git config core.hooksPath custom-hooks
+mkdir custom-hooks
+install -m 755 "$tmp/recorder" custom-hooks/pre-push
+for option in '' --check; do
+  inactive CRLF ${option:+"$option"}
+  grep -Fq '新しく clone' "$tmp/log" && grep -Fq '独自の pre-push' "$tmp/log" &&
+    grep -Fq 'core.hooksPath' "$tmp/log" || fail 'missing hook migration instructions'
+  if grep -Fq "$source_hook を手動で導入" "$tmp/log"; then fail 'recommended installing a hook with CRLF'; fi
+  [[ -x custom-hooks/pre-push ]] && cmp "$tmp/recorder" custom-hooks/pre-push || fail 'changed custom hook'
+  [[ ! -e .git/hooks/pre-push ]] || fail 'installed a hook with CRLF'
+  [[ "$(git config core.hooksPath)" == custom-hooks ]] || fail 'changed core.hooksPath'
+done
+
+# 新しく clone し直せば、同じ設定でも導入できること。
+git clone -q -c core.autocrlf=true "$tmp/clone" "$tmp/crlf-new"
+cd "$tmp/crlf-new"
 bash "$installer"
 git remote set-url origin "$remote"
+allow refs/heads/crlf "$release" origin "$release:refs/heads/crlf"
 reject main --force origin "$base:$main"
 
 # 末尾の改行だけが異なる clone が隣にあっても、対象の clone に導入する。
