@@ -2,6 +2,8 @@
 # hook の判定を確かめる自己検査。失敗があれば終了コード 1 を返す。
 set -uo pipefail
 
+# cd が移動先を出力し、hooks_dir に混ざるのを防ぐ。
+unset CDPATH
 hooks_dir="$(cd "$(dirname "$0")" && pwd)"
 failures=0
 
@@ -88,7 +90,7 @@ expect_hook() {
   expect "$config $event runs $script" yes "$(
     jq -e --arg group "$group" --arg event "$event" --arg matcher "$matcher" --arg command "$command" '
       any(.[$group][$event][];
-        (.matcher // "") == $matcher and any(.hooks[]; .type == "command" and .command == $command and .timeout > 0))
+        (.matcher // "") == $matcher and any(.hooks[]; .type == "command" and .command == $command and (.timeout | type == "number" and . > 0)))
     ' "$repository_root/$config" >/dev/null && echo yes || echo no
   )"
 }
