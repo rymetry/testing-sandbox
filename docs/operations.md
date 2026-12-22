@@ -26,6 +26,8 @@ Worker の設定は `cloudflare.config.ts` に書きます。`npm run build`（`
 
 ビルドログにこのエラーが出たら、上書きしてよい変更かを確かめてから、手元で `npm run deploy -- --force` を実行します。
 
+Durable Objects のクラスは `cloudflare.config.ts` の `worker.exports` で宣言しています。`exports` で一度デプロイした Worker は、以前の `migrations`（`wrangler.jsonc`）の設定ではデプロイできません。本番を前の動作に戻すときは、`cloudflare.config.ts` を残したまま、戻したい変更だけを revert します。
+
 ### PR プレビューの方針
 
 Cloudflare Workers Builds の非本番ブランチのプレビュービルドは**無効**にしています。プレビュービルドは依存のインストールスクリプトとビルドを、デプロイ用の API トークンがある Cloudflare 側の環境で実行します。Dependabot のブランチでは自動マージの検証より前に未検証の依存コードがそこで動きますが、Workers Builds の設定では `dependabot/*` ブランチだけを対象から外せないためです。PR の変更を画面で確かめるときは、ブランチを手元に取り込んで `npm run dev` で確認します。
