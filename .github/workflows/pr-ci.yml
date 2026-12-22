@@ -23,6 +23,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: bash .agents/hooks/self-test.sh
+      - run: bash .github/scripts/test-pre-push.sh
       - run: npm ci
       - run: bash .github/scripts/sync-skills.sh --check
       - run: npm run typecheck
