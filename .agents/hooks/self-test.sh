@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# hook の判定を確かめる自己検査。失敗があれば終了コード 1 を返す。
-set -uo pipefail
+# hook の判定を確かめる自己検査。失敗があれば 0 以外の終了コードを返す。
+# -e がないと、準備に失敗したまま進み、一時領域を含む外側のリポジトリを操作したり、
+# 確かめていない検査を成功にしたりすることがある。
+set -euo pipefail
 
 # 利用者の CDPATH や除外設定で、検査の結果を変えない。
 unset CDPATH
@@ -21,12 +23,11 @@ expect() {
   fi
 }
 
-sandbox="$(mktemp -d)" || exit 1
+sandbox="$(mktemp -d)"
 trap 'rm -rf "$sandbox"' EXIT
 export XDG_CONFIG_HOME="$sandbox/config"
 repository="$sandbox/domain"
-# 失敗したまま進むと、一時領域を含む外側のリポジトリを操作することがある。
-git init -q "$repository" || exit 1
+git init -q "$repository"
 
 # 終了コードと標準エラーを 1 行で返す。
 result_of() {
@@ -89,7 +90,8 @@ expect_hook() {
   local command="/usr/bin/env bash \"$root/.agents/hooks/$script\""
   expect "$config $event runs $script" yes "$(
     jq -e --arg group "$group" --arg event "$event" --arg matcher "$matcher" --arg command "$command" '
-      [.[$group][$event][] | {matcher: (.matcher // "")} + .hooks[] | select(.type == "command" and .command == $command)] |
+      [.[$group][$event][] | (.matcher // "") as $parent | .hooks[] |
+        select(.type == "command" and .command == $command) | {matcher: $parent, timeout}] |
       any(.matcher == $matcher) and all(.timeout | type == "number" and . > 0)
     ' "$repository_root/$config" >/dev/null && echo yes || echo no
   )"
@@ -267,7 +269,7 @@ expect 'stop-verify reports a failed check on retry' "0|{\"systemMessage\":\"$ch
 # 一時リポジトリの作成に失敗したら、一時領域を含む外側のリポジトリに触れずに終了すること。
 if [ -z "${SELF_TEST_INNER-}" ]; then
   outer="$sandbox/outer"
-  git init -q "$outer" || exit 1
+  git init -q "$outer"
   mkdir "$outer/tmp" "$sandbox/failing-init" "$sandbox/failing-mktemp"
   cat > "$sandbox/failing-init/git" <<'EOF'
 #!/bin/sh
@@ -287,10 +289,10 @@ EOF
   printf '%s\n' '#!/bin/sh' 'echo "git $*"' 'exit 1' > "$sandbox/failing-mktemp/git"
   chmod +x "$sandbox/failing-init/"* "$sandbox/failing-mktemp/"*
   export SELF_TEST_INNER=1 OUTER="$outer" REAL_GIT="$(command -v git)" REAL_MKTEMP="$(command -v mktemp)"
-  inner="$(PATH="$sandbox/failing-init:$PATH" bash "$hooks_dir/self-test.sh" 2>&1)"
-  expect 'self-test stops if it cannot create a repository' '1||' "$?|$inner|$(git -C "$outer" ls-files)"
-  inner="$(PATH="$sandbox/failing-mktemp:$PATH" bash "$hooks_dir/self-test.sh" 2>&1)"
-  expect 'self-test stops if it cannot create a temporary directory' '1|' "$?|$inner"
+  expect 'self-test stops if it cannot create a repository' '128|' \
+    "$(PATH="$sandbox/failing-init:$PATH" bash "$hooks_dir/self-test.sh" 2>&1; echo "$?|$(git -C "$outer" ls-files)")"
+  expect 'self-test stops if it cannot create a temporary directory' 1 \
+    "$(PATH="$sandbox/failing-mktemp:$PATH" bash "$hooks_dir/self-test.sh" 2>&1; echo "$?")"
 fi
 
 [ "$failures" -eq 0 ]

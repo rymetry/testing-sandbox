@@ -80,7 +80,7 @@ bash .github/scripts/install-pre-push.sh
 
 - 正本は [`.agents/hooks/pre-push`](.agents/hooks/pre-push) です。Git の hooks ディレクトリへコピーするので、同じ clone のどのブランチと worktree でも動きます（worktree ごとに `core.hooksPath` を変えている場合を除く）。
 - 更新先に `main` があれば、通常の更新・強制更新・削除のどれでも、その送信先への push 全体を止めます（`pushurl` が複数あれば、送信先ごとに判定します）。`remote.<name>.mirror` が有効なリモートへの push も止めます。
-- 導入と確認の対象は、スクリプトを置いたリポジトリだけです。`GIT_DIR`・`GIT_WORK_TREE`・`GIT_COMMON_DIR` が残るシェルでは、Git が別のリポジトリの hook を使うことがあります。`unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR` を実行してから、`git rev-parse --git-path hooks/pre-push` で参照先を確かめてください。
+- 導入と確認の対象は、現在のディレクトリがあるリポジトリです。そのリポジトリの `.github/scripts/` にあるスクリプトで実行してください。ほかの場所にあるスクリプトでは導入しません。`GIT_DIR`・`GIT_WORK_TREE`・`GIT_COMMON_DIR` が残るシェルでは、Git が別のリポジトリの hook を使うことがあります。`unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR` を実行してから、`git rev-parse --git-path hooks/pre-push` で参照先を確かめてください。
 - 正本を更新したときは、`git rev-parse --git-path hooks/pre-push` が示す以前のコピーを退避してから、もう一度導入します。
 
 次の push は止められないので、GitHub のブランチ保護も併用します。
