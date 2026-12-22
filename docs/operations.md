@@ -25,7 +25,7 @@ Worker の設定は `cloudflare.config.ts` に書きます。`npm run build`（`
 - Worker を最後に変更したのが API だったとき（同じメッセージ）
 - 段階的デプロイで、複数の版にトラフィックを分けているとき（`Deploy cancelled. The active traffic split is unchanged.`）
 
-ビルドログにこのエラーが出たら、上書きしてよい変更かを確かめてから、手元で `npm run deploy -- --force` を実行します。
+ビルドログにこのエラーが出たら、手元の端末で `npm run deploy` を実行します。端末では止まらずに確認（既定は No）が出るので、上書きしてよい変更なら Yes を選びます。競合の確認で No を選ぶと、`Deploy complete` と表示されますが、本番は更新されていません。
 
 ダッシュボードでコードだけを直した場合は、`cf deploy` が止まらず、次の自動デプロイで上書きされることがあります。ダッシュボードで緊急の修正をしたら、次に `main` へマージする前に、同じ修正を Git に反映してください。
 

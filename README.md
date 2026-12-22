@@ -39,10 +39,10 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 `/practice/email` の送信先は、ローカルで起動するときに `EMAIL_API_URL` で指定します。次の順に探し、どこにもなければ送信は無効です。
 
 1. 起動時の環境変数（空にすると、ファイルの値も使わず送信を無効にする）
-2. `.dev.vars.<mode>`、なければ `.dev.vars`
+2. `.dev.vars.<mode>`、このファイルがなければ `.dev.vars`
 3. `.env.<mode>.local`、`.env.<mode>`、`.env.local`、`.env`（2 のファイルが 1 つでもあれば読まない）
 
-`<mode>` は、`npm run dev` では起動時の mode（既定は `development`）、`npm run preview` ではビルド時の mode（既定は `production`）です。これらのファイルは Git の対象外です。
+`<mode>` は、`npm run dev` では起動時の mode（既定は `development`）、`npm run preview` ではビルド時の mode（既定は `production`）です。ファイルの値は、どちらも起動時に読みます。これらのファイルは Git の対象外です。
 
 ## テストスイートから使う
 
