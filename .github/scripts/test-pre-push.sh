@@ -215,16 +215,24 @@ rm "$tmp/bin/git"
 PATH="$tmp/bin:$PATH" inactive '作成できません'
 [[ -L .git/hooks && -z "$(ls -A "$shared")" ]] || fail 'installed through hooks link'
 
-# 相対パスの GIT_DIR でも、外側のリポジトリではなく対象に導入する。
+# 現在地や環境変数から外側のリポジトリをたどれる場合も、対象に導入する。
+nested="$tmp/parent/nested"
 git init -q "$tmp/parent"
-git clone -q "$tmp/clone" "$tmp/parent/nested"
-cd "$tmp/parent/nested/.github"
-for work_tree in .. "$tmp/parent/nested"; do
-  GIT_DIR=../.git GIT_WORK_TREE="$work_tree" bash scripts/install-pre-push.sh
-  GIT_DIR=../.git GIT_WORK_TREE="$work_tree" bash scripts/install-pre-push.sh --check
-  [[ -x ../.git/hooks/pre-push && ! -e ../../.git/hooks/pre-push ]] || fail 'installed in the enclosing repository'
-  rm ../.git/hooks/pre-push
-done
+git clone -q "$tmp/clone" "$nested"
+ln -s .github/scripts "$nested/linked"
+install_nested() {
+  cd "$1"
+  shift
+  env "$@" bash "$nested/$installer"
+  env "$@" bash "$nested/$installer" --check
+  [[ -x "$nested/.git/hooks/pre-push" && ! -e "$tmp/parent/.git/hooks/pre-push" ]] ||
+    fail "installed in the enclosing repository: $PWD $*"
+  rm "$nested/.git/hooks/pre-push"
+}
+install_nested "$nested/.github" GIT_DIR=../.git GIT_WORK_TREE=..
+install_nested "$nested/.github" GIT_DIR=../.git GIT_WORK_TREE="$nested"
+install_nested "$nested" CDPATH=..
+install_nested "$nested/linked"
 
 # 改行を CRLF に変える設定の clone でも導入できる。
 git clone -q -c core.autocrlf=true "$tmp/clone" "$tmp/crlf"

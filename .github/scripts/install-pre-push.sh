@@ -42,7 +42,8 @@ if [[ ! -e "$target" ]]; then
   [[ $# == 0 ]] || unavailable "$target がありません。"
   (
     # 移動後に確認し、途中で hooks がリンクに替わってもリンク先に書き込まない。
-    cd "$common" && mkdir -p hooks && cd ./hooks && [[ .. -ef "$OLDPWD" ]] || exit 1
+    # -P がないと、リンク経由の現在地では .. が Git と違う場所を指す。
+    cd -P "$common" && mkdir -p hooks && cd ./hooks && [[ .. -ef "$OLDPWD" ]] || exit 1
     tmp=$(mktemp -d ./.install.XXXXXX) || exit 1
     trap 'rm -rf "$tmp"' EXIT
     # 並行して別の hook が作られても上書きしない。
