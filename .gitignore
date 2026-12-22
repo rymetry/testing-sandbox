@@ -17,9 +17,7 @@ mobile/android/
 mobile/.expo/
 
 # 環境変数
-.env
-.env.local
-.env.*.local
+.env*
 
 # AI エージェントのローカル状態
 .claude/settings.local.json

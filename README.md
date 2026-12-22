@@ -34,6 +34,16 @@ npm run dev        # http://localhost:3000（Vite と Cloudflare Worker がど�
 | `npx mutator --since origin/main` | `main` との差分（変えたコードと、変えた Unit テストのファイルが届くコード）に変異を入れ、Unit（`tests/unit/`）が検出するかを確認（結果は標準出力。キャッシュは `.mutator/`） |
 | `npm run deploy` | ビルドして Cloudflare Workers にデプロイ（初回のみ `CF_SEND_TELEMETRY=false npx cf auth login` が必要。詳細は [docs/operations.md](docs/operations.md)） |
 
+### メールの送信先（`EMAIL_API_URL`）
+
+`/practice/email` の送信先は、ローカルで起動するときに `EMAIL_API_URL` で指定します。次の順に探し、どこにもなければ送信は無効です。
+
+1. 起動時の環境変数（空にすると、ファイルの値も使わず送信を無効にする）
+2. `.dev.vars.<mode>`、なければ `.dev.vars`
+3. `.env.<mode>.local`、`.env.<mode>`、`.env.local`、`.env`（2 のファイルが 1 つでもあれば読まない）
+
+`<mode>` は `npm run dev` では `development`、`npm run preview` では `production` です。これらのファイルは Git の対象外です。
+
 ## テストスイートから使う
 
 - テストの向き先は `http://localhost:3000`（`npm run dev`）か公開 URL にします。
