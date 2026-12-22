@@ -60,9 +60,9 @@ chmod +x "$broken_jq_dir/jq"
 expect 'policy allows installing jq without a working jq' "$allowed" \
   "$(PATH="$broken_jq_dir:$PATH" result_of bash "$hooks_dir/pre-tool-use-policy.sh" \
     <<< '{"tool_input":{"command":"brew install jq"}}')"
-expect 'json decision allows installing jq without a working jq' '{"decision":"allow"}' \
+expect 'json decision allows installing jq without a working jq' '{"decision":"allow"} 0' \
   "$(PATH="$broken_jq_dir:$PATH" bash "$json_decision_hook" \
-    <<< '{"toolCall":{"args":{"CommandLine":"brew install jq"}}}')"
+    <<< '{"toolCall":{"args":{"CommandLine":"brew install jq"}}}') $?"
 
 missing_command='2 Blocked: hook が実行するコマンドを入力から取り出せませんでした。'
 for payload in '{}' '{"tool_input":{"cmd":"ls"}}' '{"tool_input":{"command":""}}' '{"tool_input":{"command":[]}}' 'not json'; do
@@ -176,9 +176,9 @@ done
 expect 'policy allows an opted-out e2e given as an array' "$allowed" \
   "$(printf '{"tool_input":{"command":["env","E2E_TELEMETRY_DISABLED=1","npx","e2e","run"]}}' |
     result_of bash "$hooks_dir/pre-tool-use-policy.sh")"
-expect 'json decision ignores e2e outside the command' 'allow ' \
+expect 'json decision ignores e2e outside the command' '{"decision":"allow"} 0' \
   "$(printf '{"cwd":"/work/e2e","lastUserInput":"npx e2e run","toolCall":{"args":{"CommandLine":"ls"}}}' |
-    decision_of "$json_decision_hook")"
+    bash "$json_decision_hook") $?"
 
 run_stop() {
   local output status=0
