@@ -5,7 +5,7 @@ output=exit-code
 # 配列は、シェルなら -c に渡すスクリプトを、それ以外は引数の境界を保った文字列を判定する。
 command_filter='.tool_input.command | if type != "array" then .
   elif (.[0] | test("(^|[/\\\\])(ba|da|z)?sh([.]exe)?$")) then
-    map(select(. != "--")) | .[(map(test("^-[a-z]*c[a-z]*$")) | index(true)) + 1]
+    map(select(. != "--")) | .[(map(test("^-[a-zA-Z]*c[a-zA-Z]*$")) | index(true)) + 1]
   else @sh end'
 if [ "${1:-}" = --json-decision ]; then
   output=json
@@ -47,7 +47,7 @@ dnt_value=0 dnt_exported=0
 
 # 単純コマンド 1 つ分の単語を受け取り、テレメトリ抑止なしで e2e / e2e-web CLI を直接起動するなら 0 を返す。
 is_e2e_without_telemetry_opt_out() {
-  local state=cmd word e2e_disabled dnt
+  local state=cmd launcher=0 word e2e_disabled dnt
   local assigned_e2e_disabled="$e2e_disabled_value" assigned_dnt="$dnt_value"
   e2e_disabled=$((e2e_disabled_value & e2e_disabled_exported)) dnt=$((dnt_value & dnt_exported))
   for word in "$@"; do
@@ -67,6 +67,8 @@ is_e2e_without_telemetry_opt_out() {
           [A-Za-z_]*=*) ;;
           export) state=export ;;
           unset) state=unset ;;
+          # command -v は、コマンドの場所を調べるだけ。
+          -v|-V) return 1 ;;
           -i|-) e2e_disabled=0; dnt=0 ;;
           -u|--unset) state=env_unset ;;
           -uE2E_TELEMETRY_DISABLED|--unset=E2E_TELEMETRY_DISABLED) e2e_disabled=0 ;;
@@ -76,7 +78,8 @@ is_e2e_without_telemetry_opt_out() {
           # コマンド置換だけの語は、空にも npx にも展開されうる。
           .) ;;
           timeout|gtimeout) state=timeout ;;
-          env|*/env|command|exec|nohup|time|if|then|elif|else|do|while|until|'!'|'{') ;;
+          env|*/env|command|exec|nohup) launcher=1 ;;
+          time|if|then|elif|else|do|while|until|'!'|'{') ;;
           npx|*/npx) state=npx ;;
           npm|*/npm) state=npm ;;
           e2e|*/e2e|e2e-web|*/e2e-web)
@@ -161,7 +164,7 @@ is_e2e_without_telemetry_opt_out() {
     esac
   done
   # コマンドのない代入は、シェルの変数を変える。
-  [ "$state" != cmd ] || e2e_disabled_value="$assigned_e2e_disabled" dnt_value="$assigned_dnt"
+  [ "$state" != cmd ] || [ "$launcher" = 1 ] || e2e_disabled_value="$assigned_e2e_disabled" dnt_value="$assigned_dnt"
   return 1
 }
 
@@ -172,11 +175,12 @@ split_simple_commands() {
   # macOS の awk は、UTF-8 のロケールでも substr で 1 バイトずつ切り出し、それを正規表現と比べると異常終了する。
   LC_ALL=C awk '
     # 開いている引用符や括弧を、閉じる文字で kind に積む。1 文字で閉じない $\047 \047 と heredoc の本文は、2 文字で表す。
+    function ends_case() { return buf ~ /^[ \t]*esac([ \t]|$)/ }
     function flush() {
       if (buf == "") return
       print buf
       # case の中の ) は、( を閉じない。
-      if (buf ~ /^[ \t]*esac([ \t]|$)/) cases[top]--
+      if (ends_case()) cases[top]--
       else if (buf ~ /^[ \t]*((if|then|elif|else|while|until|do|time|!|[{])[ \t]+)*case[ \t]/) cases[top]++
       buf = ""
     }
@@ -260,6 +264,9 @@ split_simple_commands() {
           if (i == len) { continued = 1; break }
           ch = substr(line, ++i, 1)
           if (kind[top] != "<<") add_quoted(ch)
+        } else if (ch == ")" && in_commands && cases[top] > 0 && !ends_case()) {
+          # case の 2 つ目からのパターン。
+          buf = ""
         } else if (ch == kind[top]) {
           if (in_commands) leave_commands(); else top--
         } else if (kind[top] == "\047" || kind[top] == "$\047") {
