@@ -318,6 +318,7 @@ timeout --kill-after 5 5m
 timeout -s KILL 5m
 timeout --signal KILL 5m
 /usr/bin/timeout 300
+gtimeout 300
 /opt/homebrew/bin/gtimeout 300
 time -p
 /usr/bin/time -p
