@@ -193,6 +193,16 @@ expect_telemetry_both deny '{log}>out.log npx e2e run'
 expect_telemetry_both deny 'npx 2>/dev/null e2e run'
 expect_telemetry_both deny $'cat <<<word\nnpx e2e run'
 expect_telemetry_both deny 'cat <(npx e2e list)'
+expect_telemetry_both deny 'npx > >(tee e2e.log) e2e run'
+expect_telemetry_both deny 'yes | npx e2e run'
+expect_telemetry_both deny 'npm test && npx e2e run | tee e2e.log'
+expect_telemetry_both deny $'# it\'s\nnpx e2e run'
+expect_telemetry_both deny $'echo a\t#\tit\'s\nnpx e2e run'
+expect_telemetry_both deny $'>\te2e.log\tnpx\te2e\trun'
+expect_telemetry_both deny $'REPORTER="list\tjson" npx e2e run'
+expect_telemetry_both allow $'git commit -m "docs: title\n\nnpx e2e run"'
+expect_telemetry_both deny $'npm test \\\n  --silent\nnpx e2e run'
+expect_telemetry_both deny $'out=`date\nnpx e2e list`'
 expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 2>/dev/null npx e2e run'
 expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 &>/dev/null npx e2e run'
 expect_telemetry_both allow '>e2e ls'
@@ -215,11 +225,24 @@ expect_telemetry_both allow 'echo "$(case a in (a) :;; esac) && npx e2e run"'
 expect_telemetry_both allow 'case $layer in unit) npm test ;; e2e) npm run test:e2e ;; esac'
 expect_telemetry_both deny 'case $layer in unit) npm test ;; e2e) npx e2e run ;; esac'
 expect_telemetry_both allow 'case $layer in (e2e|browser) npm run test:e2e ;; esac'
-expect_telemetry_both allow 'if true; then case $layer in all|e2e) npm test ;& ui|e2e) npm run lint ;; esac; fi'
 expect_telemetry_both deny 'case $layer in e2e) npx e2e run | tee e2e.log ;; esac'
 expect_telemetry_both deny 'for i in 1 2; do npx e2e run | tee e2e.log; done'
 expect_telemetry_both deny 'x=`case $a in 1) echo 2 ;; esac`; (npx e2e run | tee e2e.log)'
+expect_telemetry_both allow 'case $layer in "e2e"|browser) npm run test:e2e ;; esac'
+expect_telemetry_both allow 'case $layer in(e2e|browser) npm run test:e2e ;; esac'
+expect_telemetry_both allow 'case $layer in unit|e2e) npm test ;& ui|e2e) npm run lint ;; esac'
+expect_telemetry_both allow $'case\t$layer\tin\t(\tunit\t|\te2e\t)\tnpm\ttest\t;;\n\tesac'
+case_e2e='case $layer in unit|e2e) npm test ;; esac'
+expect_telemetry_both allow "if $case_e2e; then $case_e2e; elif $case_e2e; then :; else $case_e2e; fi"
+expect_telemetry_both allow "while $case_e2e; do $case_e2e; done; until ! $case_e2e; do { $case_e2e; }; done; time $case_e2e"
+for separator in ';' '|' '&' '</dev/null;' '>/dev/null;'; do
+  expect_telemetry_both deny "case \$a in 1) :;; esac$separator npx e2e run | tee e2e.log"
+done
+expect_telemetry_both deny $'case $a in\n\t1) :;;\n\tesac\nnpx e2e run | tee e2e.log'
+expect_telemetry_both deny 'function f { case $1 in e2e) npx e2e run ;; esac; }; f e2e'
+expect_telemetry_both deny $'export DO_NOT_TRACK=1\n(\n  unset DO_NOT_TRACK\n  case $OSTYPE # OS\n\n  in\n    darwin*) npx e2e run ;;\n  esac\n)'
 expect_telemetry_both allow 'echo "$(for ((;;)); do break; done) && npx e2e run"'
+expect_telemetry_both allow '[[ -d tests/unit && -d tests/e2e ]] && npm run test:e2e'
 expect_telemetry_both deny $'export DO_NOT_TRACK=1\n(\n  unset DO_NOT_TRACK\n  case $a in\n    1) case $b in 2) : ;; esac ;;\n    3) npx e2e run ;;\n  esac\n)'
 expect_telemetry_both deny '(export DO_NOT_TRACK=1; case $a in 1) :; esac); npx e2e run'
 expect_telemetry_both allow 'export DO_NOT_TRACK=1; closers=(")" "]"); npx e2e run'
@@ -242,7 +265,6 @@ expect_telemetry_both allow 'export DO_NOT_TRACK=1; report=$(basename "$(pwd)");
 expect_telemetry_both deny '(export E2E_TELEMETRY_DISABLED=1; (date)); npx e2e run'
 expect_telemetry_both deny 'export DO_NOT_TRACK=1; DO_NOT_TRACK=0; npx e2e run'
 expect_telemetry_both allow 'DO_NOT_TRACK=1; export DO_NOT_TRACK; npx e2e run'
-expect_telemetry_both deny 'export DO_NOT_TRACK=1; unset DO_NOT_TRACK; npx e2e run'
 expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1; export E2E_TELEMETRY_DISABLED; npx e2e run'
 expect_telemetry_both deny 'DO_NOT_TRACK=1; npx e2e run'
 expect_telemetry_both deny 'E2E_TELEMETRY_DISABLED=1; npx e2e run'
@@ -253,24 +275,69 @@ expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1; report=$(pwd); export E2E
 expect_telemetry_both allow 'MSG='\''docs: `npm` e2e setup'\'''
 expect_telemetry_both deny 'TITLE='\''check `Save` button'\'' npx e2e run'
 expect_telemetry_both deny 'npx --prefix "2">/dev/null e2e run'
-expect_telemetry_both deny 'npx --cache /tmp/npm-cache e2e run'
 expect_telemetry_both deny 'npx --cache "" e2e run'
 expect_telemetry_both allow 'npx --cache /tmp/e2e prettier --check src'
-expect_telemetry_both deny 'npm --loglevel error exec e2e run'
-expect_telemetry_both deny '/usr/bin/env CI=1 npx e2e run'
-expect_telemetry_both deny 'command -- npx e2e run'
-expect_telemetry_both deny 'exec npx e2e run'
-expect_telemetry_both deny 'env CI=1 timeout 300 npx e2e run'
-expect_telemetry_both deny 'env CI=1 nohup npx e2e run'
+expect_telemetry_both allow 'npx eslint tests/e2e'
+expect_telemetry_both allow 'npx -- eslint tests/e2e'
+expect_telemetry_both allow 'npm help exec e2e'
+expect_telemetry_both allow 'DO_NOT_TRACK=1 e2e run'
+expect_telemetry_both deny '/usr/local/bin/npm exec e2e run'
+expect_telemetry_both deny '/usr/local/bin/npx e2e run'
+expect_telemetry_both deny 'e2e-web install chromium'
+expect_telemetry_both deny 'node_modules/.bin/e2e-web install chromium'
+for package in node_modules/.bin/e2e e2e@latest e2e-web node_modules/.bin/e2e-web @e2e-dev/web @e2e-dev/web@latest; do
+  expect_telemetry_both deny "npx $package run"
+done
+for option in --prefix -C --userconfig --cache --loglevel --registry --workspace -w; do
+  expect_telemetry_both deny "npx $option value e2e run"
+  expect_telemetry_both deny "npm $option value exec e2e run"
+done
+expect_telemetry_both deny 'npx -p tsx e2e run'
+expect_telemetry_both deny 'npx --package tsx e2e run'
+expect_telemetry_both deny 'npx -c e2e'
+expect_telemetry_both deny 'npm --silent exec e2e run'
+expect_telemetry_both allow 'export DO_NOT_TRACK=1; env --ignore-signal=PIPE npx e2e run'
+while IFS= read -r launcher; do
+  expect_telemetry_both deny "$launcher npx e2e run"
+done <<'EOF'
+/usr/bin/env CI=1
+env -v CI=1
+env -C .. --chdir ..
+env -a npx --argv0 npx
+env -S CI=1
+env -vP "$PATH"
+command --
+command -p
+command time -odev.time
+exec
+exec -a npx
+/usr/bin/nohup
+nohup timeout 300
+timeout --foreground -k 5 5m
+timeout --kill-after 5 5m
+timeout -s KILL 5m
+timeout --signal KILL 5m
+/usr/bin/timeout 300
+/opt/homebrew/bin/gtimeout 300
+time -p
+/usr/bin/time -p
+/usr/bin/time -f %e --format %e
+/usr/bin/time -po time.txt --output time.txt
+EOF
+for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
+  for value in 1 true True TRUE; do
+    expect_telemetry_both allow "$name=$value npx e2e run"
+  done
+  for launcher in 'env -iv' 'env -' 'env --ignore-environment' "env -u $name" "env -vu$name" "env --unset $name" "env --unset=$name" 'exec -c'; do
+    expect_telemetry_both deny "export $name=1; $launcher npx e2e run"
+  done
+  expect_telemetry_both deny "export $name=1; unset $name; $name=1; npx e2e run"
+  expect_telemetry_both deny "export $name=1; unset $name; export $name; npx e2e run"
+done
 expect_telemetry_both allow 'env E2E_TELEMETRY_DISABLED=1 timeout 300 npx e2e run'
 expect_telemetry_both deny 'export DO_NOT_TRACK=0; env DO_NOT_TRACK=1 | grep TRACK; npx e2e run'
 expect_telemetry_both allow 'if command -v e2e >/dev/null; then E2E_TELEMETRY_DISABLED=1 e2e list; fi'
 expect_telemetry_both allow 'command -pV e2e'
-expect_telemetry_both deny 'env -v CI=1 npx e2e run'
-expect_telemetry_both deny 'env -P "$PATH" npx e2e run'
-expect_telemetry_both deny 'env -C .. npx e2e run'
-expect_telemetry_both deny 'export DO_NOT_TRACK=1; env -uDO_NOT_TRACK npx e2e run'
-expect_telemetry_both deny 'export E2E_TELEMETRY_DISABLED=1; env -uE2E_TELEMETRY_DISABLED npx e2e run'
 expect_telemetry_both deny 'export DO_NOT_TRACK=1 E2E_TELEMETRY_DISABLED=1; env -uDO_NOT_TRACK -uE2E_TELEMETRY_DISABLED npx e2e run'
 expect_telemetry_both allow 'export E2E_TELEMETRY_DISABLED=1; env -uDO_NOT_TRACK npx e2e run'
 expect_telemetry_both allow 'export DO_NOT_TRACK=1; env -uE2E_TELEMETRY_DISABLED npx e2e run'
@@ -278,16 +345,8 @@ expect_telemetry_both deny 'DO_NOT_TRACK=$(printenv DO_NOT_TRACK) npx e2e run'
 expect_telemetry_both deny 'DO_NOT_TRACK=${DO_NOT_TRACK:-0} npx e2e run'
 expect_telemetry_both deny 'DO_NOT_TRACK="${1}" npx e2e run'
 expect_telemetry_both deny 'nohup npx e2e run > e2e.log 2>&1 &'
-expect_telemetry_both deny 'timeout 300 npx e2e run'
-expect_telemetry_both deny 'timeout --foreground -k 5 5m npx e2e run'
 expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 timeout 300 npx e2e run'
 expect_telemetry_both allow 'timeout 300 rg e2e'
-expect_telemetry_both deny 'time -p npx e2e run'
-expect_telemetry_both deny '/usr/bin/time -p npx e2e run'
-expect_telemetry_both deny '/usr/bin/time -f %e -o time.txt npx e2e run'
-expect_telemetry_both deny '/usr/bin/timeout 300 npx e2e run'
-expect_telemetry_both deny '/opt/homebrew/bin/gtimeout 300 npx e2e run'
-expect_telemetry_both deny '/usr/bin/nohup npx e2e run'
 expect_telemetry_both deny $'npx e2\\\ne run'
 expect_telemetry_both deny 'npx e2e run \'
 expect_telemetry_both deny $'echo ok # \\\nnpx e2e run'
@@ -301,6 +360,15 @@ expect_telemetry_both allow $'gh pr create --body "$(cat << \'EOF\'\n`npx e2e ru
 expect_telemetry_both deny $'git commit -m "$(cat <<\'EOF\'\nfix\nEOF)" && npx e2e run'
 expect_telemetry_both allow $'cat <<A - <<-\'B C\'\nnpx e2e run\nA\nnpx e2e run\n\tB C'
 expect_telemetry_both deny $'cat <<A - <<-\'B C\'\n1\nA\n2\n\tB C\nnpx e2e run'
+for delimiter in "'EOF'" '"EOF"' '\EOF'; do
+  expect_telemetry_both allow "cat <<$delimiter"$'\n$(npx e2e list)\nEOF'
+  expect_telemetry_both deny "cat <<$delimiter"$'\nit\'s\nEOF\nnpx e2e run'
+done
+expect_telemetry_both deny $'cat <<EOF|npx e2e run\n1\nEOF'
+expect_telemetry_both deny $'(cat <<EOF)\n1\nEOF\nnpx e2e run'
+for rest in ';' '|cat' '&' '<f' '>f' $'\t>f'; do
+  expect_telemetry_both deny $'cat <<\tEOF'"$rest"$'\nit\'s\nEOF\nnpx e2e run'
+done
 for command in 'npx e2e' $'npx e2e\nls'; do
   REAL_JQ="$(command -v jq)" PATH="$crlf_jq_dir:$PATH" expect_telemetry_both deny "$command"
 done
