@@ -8,7 +8,7 @@ if (!alice) {
   throw new Error('SEED_USERS.alice is required for E2E credentials.');
 }
 
-// e2e の CLI は、利用状況を外部へ送る。どのように起動しても送らせない。
+// e2e の CLI は、終わるときに利用状況を外部へ送る。この設定を読んだコマンドには、起動のしかたに関係なく送らせない。
 process.env.E2E_TELEMETRY_DISABLED = '1';
 
 // デプロイされるものと同じビルド済みの成果物を対象にする（npm run test:e2e が先に vite build する）。
