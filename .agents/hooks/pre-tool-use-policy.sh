@@ -158,10 +158,12 @@ is_e2e_without_telemetry_opt_out() {
 # コミットメッセージや heredoc 内の文言（`npx e2e` など）をコマンドとして誤検出しないよう、
 # 引用符と heredoc 本文を考慮して単純コマンド単位へ分割する。
 # 呼び出し元が空白で単語に分けられるよう、引用した空白は _ に、リダイレクトは > で始まる 1 語に置き換える。
+# 二重引用符の中でも $( ) は実行されるので、中身を別のコマンドとして分ける。
+# バッククォートは文言の引用にも使うので分けないが、代入で受け取る e2e を見つけられるよう、続く空白を残す。
 split_simple_commands_unquoted() {
   awk '
-    function quoted(ch) { return ch ~ /[ \t]/ ? "_" : ch }
-    BEGIN { q = ""; hd = ""; hd_strip = 0; buf = ""; }
+    function quoted(ch) { return ch ~ /[ \t]/ && buf !~ /`/ ? "_" : ch }
+    BEGIN { q = ""; hd = ""; hd_strip = 0; buf = ""; nest = 0 }
     {
       line = $0
       # Windows の jq.exe は改行を CRLF で出力する。
@@ -213,6 +215,12 @@ split_simple_commands_unquoted() {
             while (substr(line, i + 1, 1) ~ /[ \t]/) i++
           } else if (index(";&|()`", ch) > 0) {
             if (buf != "") { print buf; buf = "" }
+            if (nest && ch == "(") {
+              depth[nest]++
+            } else if (nest && ch == ")" && depth[nest]-- == 0) {
+              buf = outer[nest--] "_"
+              q = "\""
+            }
           } else {
             buf = buf ch
           }
@@ -224,6 +232,12 @@ split_simple_commands_unquoted() {
             i++
           } else if (ch == "\"") {
             q = ""
+          } else if (substr(line, i, 2) == "$(" && substr(line, i, 3) != "$((") {
+            outer[++nest] = buf
+            depth[nest] = 0
+            buf = ""
+            q = ""
+            i++
           } else {
             buf = buf quoted(ch)
           }
@@ -232,7 +246,7 @@ split_simple_commands_unquoted() {
       if (q == "") {
         if (buf != "") { print buf; buf = "" }
       } else {
-        buf = buf "_"
+        buf = buf quoted(" ")
       }
     }
     END { if (buf != "") print buf }
