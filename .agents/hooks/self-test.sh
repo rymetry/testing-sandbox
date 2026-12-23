@@ -567,6 +567,10 @@ for mark in '?' '*' '+' '@' '!'; do
   expect_telemetry_both deny "ls tests/$mark(unit|e2e)|npx e2e run"
   expect_telemetry_both deny "ls tests/$mark(unit|\$(npx e2e list))"
   expect_telemetry_both deny "ls tests/$mark(unit|e2e) && npx e2e run"
+  # 中の $( ) は別の範囲で、中の ( ) は対にして数える。
+  expect_telemetry_both deny "ls tests/$mark(unit|\$(cd tests && npx e2e list))"
+  expect_telemetry_both deny "(ls 'report'$mark( ([0-9])).html; export DO_NOT_TRACK=1); npx e2e guide"
+  expect_telemetry_both allow "(export DO_NOT_TRACK=1; ls 'report'$mark( ([0-9])).html; npx e2e list)"
 done
 expect_telemetry_both deny 'if !(npx e2e run); then echo failed; fi'
 expect_telemetry_both deny '!(true && npx e2e run)'
@@ -575,6 +579,20 @@ expect_telemetry_both deny 'case $1 in @(unit|e2e)) npx e2e run ;; esac'
 expect_telemetry_both allow 'case $1 in !(e2e)) echo unit ;; (!(unit)) echo e2e ;; esac'
 expect_telemetry_both deny 'case $1 in !(e2e)) npx e2e run ;; esac'
 expect_telemetry_both deny 'echo $((2*(1<<3)))|npx e2e run'
+expect_telemetry_both deny '(ms=$((1000*(1 << (n-1)))); export DO_NOT_TRACK=1); npx e2e guide'
+expect_telemetry_both allow '(export DO_NOT_TRACK=1; ms=$((1000*(1 << (n-1)))); npx e2e run)'
+# local は、外側の変数を隠す。値を書かなければ、未設定になる。
+for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
+  for keyword in local declare typeset; do
+    for value in '="$CI"' '=' '=0' ''; do
+      expect_telemetry_both deny "export $name=1; f() { $keyword $name$value; npx e2e \"\$@\"; }; f guide"
+    done
+    expect_telemetry_both deny "export $name=1; f() { $keyword \"\$1\"; npx e2e guide; }; f $name"
+    expect_telemetry_both deny "f() { $keyword $name=1; npx e2e guide; }; f"
+    expect_telemetry_both allow "f() { $keyword $name=1; export $name; npx e2e guide; }; f"
+    expect_telemetry_both allow "export $name=1; f() { $keyword args=\"\$*\"; npx e2e guide; }; f"
+  done
+done
 expect_telemetry_both allow 'echo ${CI:+Build } #42; npx e2e run'
 expect_telemetry_both allow 'npx "prettier${CI:+@3}" tests/e2e'
 expect_telemetry_both allow 'npx --cache "${CI:+/tmp/cache}" prettier tests/e2e'
