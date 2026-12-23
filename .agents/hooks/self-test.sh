@@ -61,8 +61,10 @@ chmod +x "$broken_jq_dir/jq"
 crlf_jq_dir="$sandbox/crlf-jq"
 mkdir "$crlf_jq_dir"
 cat > "$crlf_jq_dir/jq" <<'EOF'
-#!/bin/sh
+#!/usr/bin/env bash
 # Windows の jq.exe と同じく、改行を CRLF で出力する。元の jq が CRLF を出す環境でも、CR を重ねない。
+# 終了コードも、元の jq に合わせる。
+set -o pipefail
 "$REAL_JQ" "$@" | awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }'
 EOF
 chmod +x "$crlf_jq_dir/jq"
@@ -78,6 +80,8 @@ missing_command='2 Blocked: hook が実行するコマンドを入力から取�
 for payload in '{}' '{"tool_input":{"cmd":"ls"}}' '{"tool_input":{"command":""}}' '{"tool_input":{"command":[]}}' 'not json'; do
   expect "policy blocks a payload without a command: $payload" "$missing_command" \
     "$(printf '%s' "$payload" | result_of bash "$hooks_dir/pre-tool-use-policy.sh")"
+  expect "policy blocks a payload without a command when jq emits CRLF: $payload" "$missing_command" \
+    "$(printf '%s' "$payload" | REAL_JQ="$(command -v jq)" PATH="$crlf_jq_dir:$PATH" result_of bash "$hooks_dir/pre-tool-use-policy.sh")"
 done
 
 for payload in '{}' '{"toolCall":{"args":{"commandLine":"ls"}}}' '{"toolCall":{"args":{"CommandLine":""}}}' \
@@ -512,6 +516,20 @@ expect_telemetry_both deny '[[ -n $CI && ( -z $SUITE ) ]] 2>/dev/null && npx e2e
 expect_telemetry_both deny $'[[ -n $CI || -n $SUITE ]]\nnpx e2e run'
 expect_telemetry_both deny 'echo "$([[ -n $CI && ( -z $SUITE ) ]] && npx e2e run)"'
 expect_telemetry_both deny '[[ -n $CI && -n $(npx e2e list) ]]'
+# [[ の直後の改行、)]] で終わる条件式、引用した ]] も読み分ける。
+for operator in '&&' '||' $'\n' ';'; do
+  expect_telemetry_both deny '[[ -z $CI && ( -z $SUITE || $SUITE == unit)]]'"$operator"' npx e2e guide'
+  expect_telemetry_both deny '[[( -z $CI )]]'"$operator"' npx e2e guide'
+done
+for blank in $'\n' $'\n  ' $' \\\n  '; do
+  expect_telemetry_both allow "if [[$blank"$'-n $CI &&\n  "${SUITE:-e2e}" == "e2e"\n]]; then echo browser; fi'
+  expect_telemetry_both allow "[[$blank"'"${SUITE:-e2e}" == "e2e" ]] && echo browser'
+  expect_telemetry_both deny "[[$blank"$'-n $CI\n]] && npx e2e run'
+done
+expect_telemetry_both allow '[[ $LAST == "]]" || e2e == $SUITE ]] && echo browser'
+expect_telemetry_both allow '[[ $LAST == \]\] || e2e == $SUITE ]] && echo browser'
+expect_telemetry_both deny '[[ $REF =~ ^(.+)#([0-9]+)$ ]] && npx e2e run'
+expect_telemetry_both deny '[[ $LINE =~ ^(#|$) ]] || npx e2e run'
 expect_telemetry_both allow 'echo ${CI:+Build } #42; npx e2e run'
 expect_telemetry_both allow 'npx "prettier${CI:+@3}" tests/e2e'
 expect_telemetry_both allow 'npx --cache "${CI:+/tmp/cache}" prettier tests/e2e'
