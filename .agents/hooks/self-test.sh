@@ -415,17 +415,21 @@ for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
   expect_telemetry_both deny "export $name=1; export NODE_ENV=test \$(cat test.env); npx e2e run"
   expect_telemetry_both allow "export \$(cat test.env); export $name=1; npx e2e run"
   expect_telemetry_both allow "export $name=1; export NODE_ENV=\$(cat env.txt); npx e2e run"
+  expect_telemetry_both allow "$name=1 env NODE_ENV=\${NODE_ENV:-a=b} \${CI:+CI=1} --chdir=\$ROOT npx e2e run"
   expect_telemetry_both deny "export $name=1; for line in \$(cat test.env); do export \"\$line\"; done; npx e2e run"
-  for word in '"${EXTRA:-}"' '"${EXTRA:-CI=1}"' '${EXTRA:+$EXTRA}'; do
+  for word in '"${EXTRA:-}"' '"${EXTRA:-CI=1}"' '${EXTRA:+$EXTRA}' '"E2E_$key=0"' '"E2E_${key:-DEBUG}=0"'; do
     expect_telemetry_both deny "export $name=1; export NODE_ENV=test $word; npx e2e run"
   done
   expect_telemetry_both deny "export $name=1; unset \$(cat names.txt); npx e2e run"
   expect_telemetry_both deny "export $name=1; unset \$(cat names.txt); $name=1; npx e2e run"
   expect_telemetry_both deny "export $name=1; unset \$(cat names.txt); export $name; npx e2e run"
   expect_telemetry_both deny "export $name=1; unset \${KEY:-CI}; npx e2e run"
+  expect_telemetry_both deny "export $name=1; unset E2E_\$KEY; npx e2e run"
   expect_telemetry_both allow "export $name=1; unset \$(cat names.txt); export $name=1; npx e2e run"
   expect_telemetry_both deny $'export\t${CI:+'"$name=1}; npx e2e run"
-  for launcher in 'env -u "$key"' 'env -u"$key"' 'env --unset="$key"' 'env -u "${key:-CI}"' 'env -u${key:-CI}'; do
+  for launcher in 'env -u "$key"' 'env -u"$key"' 'env --unset="$key"' 'env -u "${key:-CI}"' 'env -u${key:-CI}' \
+    'env -u "E2E_$key"' 'env -u"E2E_$key"' 'env --unset="E2E_$key"' 'env -u "E2E_${key:-DEBUG}"' 'env "${EXTRA:-CI=1}"' \
+    'env ${OPTS:--v}' 'env "E2E_$key=0"' 'env "E2E_${key:-DEBUG}=0"'; do
     expect_telemetry_both deny "export $name=1; $launcher npx e2e run"
     expect_telemetry_both allow "export $name=1; $launcher $name=1 npx e2e run"
   done
@@ -451,6 +455,8 @@ expect_telemetry_both deny '\npx e2e run'
 expect_telemetry_both deny 'npx --prefix ${ROOT} e2e run --action-timeout 5000'
 expect_telemetry_both deny 'npx --prefix ${ROOT:-} e2e run'
 expect_telemetry_both deny 'npx ${FLAGS:-} e2e run'
+expect_telemetry_both deny 'npx "${FLAGS:-}" e2e run'
+expect_telemetry_both deny 'npx ${FLAGS:-""} e2e run'
 expect_telemetry_both deny 'npx --cache ${LOCAL_CACHE:-} ${CI:+/tmp/npm-cache} e2e run'
 expect_telemetry_both deny 'env ${CLEAN:+-i} ${CI:+xvfb-run} npx e2e run'
 expect_telemetry_both deny 'export DO_NOT_TRACK=1; env ${CLEAN:+-i} ${CI:+xvfb-run} npx e2e run'
@@ -464,6 +470,8 @@ expect_telemetry_both deny 'npx "e2e${VERSION:-}" run'
 expect_telemetry_both deny 'npx ${CI:+--yes }${OFFLINE:+--offline }e2e run'
 expect_telemetry_both deny 'npx ${CI:+--yes }${CLI:-e2e} run'
 expect_telemetry_both deny '"${PREFIX:-}e2e" run'
+expect_telemetry_both deny 'echo ${CI:+Build }#42; npx e2e run'
+expect_telemetry_both allow 'echo ${CI:+Build } #42; npx e2e run'
 expect_telemetry_both allow 'npx "prettier${CI:+@3}" tests/e2e'
 expect_telemetry_both allow 'npx --cache "${CI:+/tmp/cache}" prettier tests/e2e'
 expect_telemetry_both deny $'printf "\002"\nnpx e2e run'
