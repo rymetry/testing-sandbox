@@ -2,9 +2,9 @@
 set -uo pipefail
 
 output=exit-code
-# 配列は、シェルに渡すスクリプトなら最後の要素を、それ以外は引数の境界を保った文字列を判定する。
-command_filter='.tool_input.command |
-  if type != "array" then . elif (.[0] | test("(^|/)(ba|da|z)?sh$")) then .[-1] else @sh end'
+# 配列は、シェルなら -c に渡すスクリプトを、それ以外は引数の境界を保った文字列を判定する。
+command_filter='.tool_input.command | if type != "array" then .
+  elif (.[0] | test("(^|/)(ba|da|z)?sh$")) then .[(map(test("^-[a-z]*c$")) | index(true)) + 1] else @sh end'
 if [ "${1:-}" = --json-decision ]; then
   output=json
   command_filter='.toolCall.args.CommandLine'
@@ -31,10 +31,11 @@ jq -n 1 >/dev/null 2>&1 || allow
 command_line="$(jq -er "$command_filter"' | strings | select(length > 0)' 2>/dev/null)" ||
   deny 'Blocked: hook が実行するコマンドを入力から取り出せませんでした。'
 
+# 展開した値は実行するまで分からないので、抑止すると確かに分かる値だけを認める。
 is_truthy_opt_out() {
   case "$1" in
-    ''|0|[Ff][Aa][Ll][Ss][Ee]) return 1 ;;
-    *) return 0 ;;
+    1|[Tt][Rr][Uu][Ee]) return 0 ;;
+    *) return 1 ;;
   esac
 }
 
@@ -104,8 +105,8 @@ is_e2e_without_telemetry_opt_out() {
         case "$word" in
           -i|-) e2e_disabled=0; dnt=0 ;;
           -u|--unset) state=env_unset ;;
-          --unset=E2E_TELEMETRY_DISABLED) e2e_disabled=0 ;;
-          --unset=DO_NOT_TRACK) dnt=0 ;;
+          -uE2E_TELEMETRY_DISABLED|--unset=E2E_TELEMETRY_DISABLED) e2e_disabled=0 ;;
+          -uDO_NOT_TRACK|--unset=DO_NOT_TRACK) dnt=0 ;;
           -C|-S|-P|--chdir|--split-string) state=env_opt_val ;;
           -*) ;;
           E2E_TELEMETRY_DISABLED=*)
@@ -197,6 +198,10 @@ split_simple_commands() {
       buf = ""
     }
     function enter(closer) { kind[++top] = closer }
+    # 空の引用も 1 つの引数なので、語として残す。
+    function enter_quote(closer) {
+      if (substr(line, i + 1, 1) == ch) { i++; buf = buf "." } else enter(closer)
+    }
     function enter_commands(closer, rest) {
       print "("
       enter(closer)
@@ -253,7 +258,7 @@ split_simple_commands() {
       line = $0
       # Windows の jq.exe は改行を CRLF で出力する。
       sub(/\r$/, "", line)
-      if (kind[top] == "<<") {
+      if (kind[top] == "<<" && !continued) {
         if (strip[body[top]]) sub(/^\t+/, "", line)
         closer = delimiter[body[top]]
         # bash は、$( ) の中では終端の直後の ) も受け付ける。
@@ -277,9 +282,9 @@ split_simple_commands() {
           if (ch == "\047") top--; else add_quoted(ch)
         } else if (enter_expansion(ch)) {
         } else if (ch == "\"" && kind[top] != "<<") {
-          enter("\"")
+          enter_quote("\"")
         } else if (ch == "\047" && (in_commands || kind[top] == "}" && kind[top - 1] !~ /["<]/)) {
-          enter(substr(line, i - 1, 1) == "$" ? "$\047" : "\047")
+          enter_quote(substr(line, i - 1, 1) == "$" ? "$\047" : "\047")
         } else if (!in_commands) {
           if (kind[top] != "<<") add_quoted(ch)
         } else if (ch == "#" && (buf == "" || substr(buf, length(buf), 1) ~ /[ \t]/)) {
