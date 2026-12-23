@@ -44,6 +44,8 @@ exported_dnt=0
 is_e2e_without_telemetry_opt_out() {
   local state=cmd e2e_disabled="$exported_e2e_disabled" dnt="$exported_dnt" word
   for word in "$@"; do
+    # リダイレクトはコマンドのどこにでも書ける。
+    case "$word" in '>'*) continue ;; esac
     case "$state" in
       cmd)
         case "$word" in
@@ -53,7 +55,7 @@ is_e2e_without_telemetry_opt_out() {
           DO_NOT_TRACK=*)
             if is_truthy_opt_out "${word#*=}"; then dnt=1; else dnt=0; fi
             ;;
-          [A-Za-z_][A-Za-z0-9_]*=*) ;;
+          [A-Za-z_]*=*) ;;
           export) state=export ;;
           unset) state=unset ;;
           env) state=env ;;
@@ -99,7 +101,7 @@ is_e2e_without_telemetry_opt_out() {
           DO_NOT_TRACK=*)
             if is_truthy_opt_out "${word#*=}"; then dnt=1; else dnt=0; fi
             ;;
-          [A-Za-z_][A-Za-z0-9_]*=*) ;;
+          [A-Za-z_]*=*) ;;
           npx|*/npx) state=npx ;;
           npm|*/npm) state=npm ;;
           e2e|*/e2e|e2e-web|*/e2e-web)
@@ -155,11 +157,15 @@ is_e2e_without_telemetry_opt_out() {
 
 # コミットメッセージや heredoc 内の文言（`npx e2e` など）をコマンドとして誤検出しないよう、
 # 引用符と heredoc 本文を考慮して単純コマンド単位へ分割する。
+# 呼び出し元が空白で単語に分けられるよう、引用した空白は _ に、リダイレクトは > で始まる 1 語に置き換える。
 split_simple_commands_unquoted() {
   awk '
+    function quoted(ch) { return ch ~ /[ \t]/ ? "_" : ch }
     BEGIN { q = ""; hd = ""; hd_strip = 0; buf = ""; }
     {
       line = $0
+      # Windows の jq.exe は改行を CRLF で出力する。
+      sub(/\r$/, "", line)
       if (hd != "") {
         check = line
         if (hd_strip) sub(/^\t+/, "", check)
@@ -171,7 +177,7 @@ split_simple_commands_unquoted() {
         ch = substr(line, i, 1)
         if (q == "") {
           if (ch == "\\" && i < len) {
-            buf = buf substr(line, i + 1, 1)
+            buf = buf quoted(substr(line, i + 1, 1))
             i++
           } else if (ch == "\047" || ch == "\"") {
             q = ch
@@ -200,13 +206,18 @@ split_simple_commands_unquoted() {
             }
             if (delim != "" && hd == "") { hd = delim; hd_strip = strip }
             i = j - 1
+          } else if (ch ~ /[<>]/ || substr(line, i, 2) == "&>") {
+            sub(/(^|[ \t])([0-9]+|[{][A-Za-z0-9_]+[}])$/, "", buf)
+            buf = buf " >"
+            while (substr(line, i + 1, 1) ~ /[<>&|]/) i++
+            while (substr(line, i + 1, 1) ~ /[ \t]/) i++
           } else if (index(";&|()`", ch) > 0) {
             if (buf != "") { print buf; buf = "" }
           } else {
             buf = buf ch
           }
         } else if (q == "\047") {
-          if (ch == "\047") { q = "" } else { buf = buf ch }
+          if (ch == "\047") { q = "" } else { buf = buf quoted(ch) }
         } else if (q == "\"") {
           if (ch == "\\" && i < len && index("\"\\$`", substr(line, i + 1, 1)) > 0) {
             buf = buf substr(line, i + 1, 1)
@@ -214,14 +225,14 @@ split_simple_commands_unquoted() {
           } else if (ch == "\"") {
             q = ""
           } else {
-            buf = buf ch
+            buf = buf quoted(ch)
           }
         }
       }
       if (q == "") {
         if (buf != "") { print buf; buf = "" }
       } else {
-        buf = buf " "
+        buf = buf "_"
       }
     }
     END { if (buf != "") print buf }
