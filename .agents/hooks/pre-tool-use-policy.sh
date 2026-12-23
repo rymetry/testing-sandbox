@@ -3,9 +3,14 @@ set -uo pipefail
 
 output=exit-code
 # 配列は、シェルなら -c に渡すスクリプトを、それ以外は引数の境界を保った文字列を判定する。
+# シェルのオプションは、オプションでもその値でもない最初の引数（$first）で終わる。
 command_filter='.tool_input.command | if type != "array" then .
   elif (.[0] | test("(^|[/\\\\])(ba|da|z)?sh([.]exe)?$")) then
-    (map(select(. != "--")) | .[(map(test("^-[a-zA-Z]*c[a-zA-Z]*$")) | index(true) // length) + 1]) // @sh
+    . as $args | [range(1; length) | select(
+      ($args[.] | test("^[-+]") | not) and
+      ($args[. - 1] | test("^([-+][a-zA-Z]*[oO]|--rcfile|--init-file)$") | not)
+    )][0] as $first
+    | if $first and any($args[1:$first][]; test("^-[a-zA-Z]*c")) then $args[$first] else @sh end
   else @sh end'
 if [ "${1:-}" = --json-decision ]; then
   output=json
@@ -156,15 +161,17 @@ is_e2e_without_telemetry_opt_out() {
             ;;
           E2E_TELEMETRY_DISABLED) e2e_disabled_exported=1 ;;
           DO_NOT_TRACK) dnt_exported=1 ;;
-          # 展開した値の中の代入。値が空なら export されない。
+          # 展開した値の中の代入は、抑止を消すかもしれない。
           =E2E_TELEMETRY_DISABLED=*) e2e_disabled_value=0 ;;
           =DO_NOT_TRACK=*) dnt_value=0 ;;
+          '$'*) e2e_disabled_value=0 dnt_value=0 ;;
         esac
         ;;
       unset)
         case "$word" in
           E2E_TELEMETRY_DISABLED) e2e_disabled_value=0 e2e_disabled_exported=0 ;;
           DO_NOT_TRACK) dnt_value=0 dnt_exported=0 ;;
+          '$'*) e2e_disabled_value=0 dnt_value=0 ;;
         esac
         ;;
       env_unset) drop_inherited "$word"; state=cmd ;;
@@ -212,16 +219,23 @@ split_simple_commands() {
       top = 0
       case_word = "^[ \t]*((if|then|elif|else|while|until|do|time([ \t]+-p)?|!|[{])[ \t]+)*case[ \t]"
     }
-    function flush(    without) {
-      # 配列の要素は、コマンドではない。
-      if (buf != "" && !array[top]) {
-        # ${名前:+値} と ${名前:-} は空にもなるので、値のない行も出力する。
-        without = buf
-        while (gsub(/\001[^\001\002]*\002/, "", without)) continue
-        if (without != buf) print without
-        gsub(/[\001\002]/, "", buf)
-        print buf
+    # ${名前:+値} と ${名前:-} は空にもなるので、値がある場合とない場合の行を出力する。
+    # 組み合わせが増えすぎないよう、6 つ目からは値がない場合だけにする。
+    function print_variants(text, count,    start, end) {
+      end = count < 5 ? index(text, "\002") : 0
+      if (!end) {
+        while (gsub(/\001[^\001\002]*\002/, "", text)) continue
+        print text
+        return
       }
+      start = end
+      while (substr(text, start, 1) != "\001") start--
+      print_variants(substr(text, 1, start - 1) substr(text, end + 1), count + 1)
+      print_variants(substr(text, 1, start - 1) substr(text, start + 1, end - start - 1) substr(text, end + 1), count + 1)
+    }
+    function flush() {
+      # 配列の要素は、コマンドではない。
+      if (buf != "" && !array[top]) print_variants(buf, 0)
       buf = ""
     }
     # case のパターンはコマンドではなく、その ) は ( を閉じない。
@@ -318,6 +332,8 @@ split_simple_commands() {
       line = $0
       # Windows の jq.exe は改行を CRLF で出力する。
       sub(/\r$/, "", line)
+      # 値の範囲を示す印と区別する。
+      gsub(/[\001\002]/, "", line)
       if (kind[top] == "<<" && !continued) {
         if (strip[body[top]]) sub(/^\t+/, "", line)
         closer = delimiter[body[top]]
