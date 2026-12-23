@@ -55,7 +55,7 @@ drop_inherited() {
   case "$1" in
     E2E_TELEMETRY_DISABLED) e2e_disabled=0 ;;
     DO_NOT_TRACK) dnt=0 ;;
-    '='*|'$'*) e2e_disabled=0 dnt=0 ;;
+    *'$'*) e2e_disabled=0 dnt=0 ;;
   esac
 }
 
@@ -96,18 +96,31 @@ is_e2e_without_telemetry_opt_out() {
   local assigned_e2e_disabled="$e2e_disabled_value" assigned_dnt="$dnt_value"
   e2e_disabled=$((e2e_disabled_value & e2e_disabled_exported)) dnt=$((dnt_value & dnt_exported))
   for word in "$@"; do
+    # リダイレクトはコマンドのどこにでも書ける。
+    case "$word" in '>'*) continue ;; esac
+    # 変数名に展開があると、どの変数にもなりうるので、抑止が消えたとみなす。
+    case "$state ${word%%=*}" in
+      'export '*[$'$\003\004']*) e2e_disabled_value=0 dnt_value=0; continue ;;
+      'unset '*[$'$\003\004']*)
+        e2e_disabled_value=0 e2e_disabled_exported=0 dnt_value=0 dnt_exported=0
+        continue
+        ;;
+      'env_unset '*[$'$\003\004']*) e2e_disabled=0 dnt=0 state=cmd; continue ;;
+      'cmd '*[$'$\004']*)
+        # env では、値しだいで、抑止を消すオプションや代入にもなる。
+        case "$launcher $word" in
+          'env '-*'$'*) ;;
+          'env '*=*|'env -'*|'env '$'\004'-*) e2e_disabled=0 dnt=0 ;;
+        esac
+        ;;
+    esac
     case "$word" in
-      # リダイレクトはコマンドのどこにでも書ける。
-      '>'*) continue ;;
-      # 展開した値から起動名とオプションは読むが、抑止は値しだいなので、代入の値は数えない。
-      # 変数名を取る引数が展開なら、どの抑止も消えたとみなすので、印を残す。
-      =*)
-        case "$state" in
-          export|unset|env_unset) ;;
-          *)
-            word="${word#=}"
-            case "$word" in [A-Za-z_]*=*) word="${word%%=*}=" ;; esac
-            ;;
+      *[$'\003\004']*)
+        word=${word//[$'\003\004']/}
+        case "$word" in
+          '') word='$' ;;
+          # 展開した値の中の代入は、抑止と認めない。
+          [A-Za-z_]*=*) word="${word%%=*}=" ;;
         esac
         ;;
     esac
@@ -166,14 +179,12 @@ is_e2e_without_telemetry_opt_out() {
             ;;
           E2E_TELEMETRY_DISABLED) e2e_disabled_exported=1 ;;
           DO_NOT_TRACK) dnt_exported=1 ;;
-          '='*|'$'*) e2e_disabled_value=0 dnt_value=0 ;;
         esac
         ;;
       unset)
         case "$word" in
           E2E_TELEMETRY_DISABLED) e2e_disabled_value=0 e2e_disabled_exported=0 ;;
           DO_NOT_TRACK) dnt_value=0 dnt_exported=0 ;;
-          '='*|'$'*) e2e_disabled_value=0 e2e_disabled_exported=0 dnt_value=0 dnt_exported=0 ;;
         esac
         ;;
       env_unset) drop_inherited "$word"; state=cmd ;;
@@ -212,7 +223,7 @@ is_e2e_without_telemetry_opt_out() {
 # 引用符と heredoc の中の文言（`npx e2e` など）をコマンドと誤検出しないよう、シェルの入れ子をたどって
 # 単純コマンドごとに 1 行で出力する。サブシェルとコマンド置換の前後には、( と ) だけの行を出力する。
 # 呼び出し元が単語に分けて読めるよう、引用した空白と > ( ) は . に、$( ) は $ に、$(( )) は 0 に、
-# リダイレクトは > で始まる 1 語に、${名前:+値} などの値は = で始まる語に置き換える。
+# リダイレクトは > で始まる 1 語に置き換える。${名前:+値} の値には \003 を、${名前:-値} のように別の値にもなるものには \004 を付ける。
 split_simple_commands() {
   # macOS の awk は、UTF-8 のロケールでも substr で 1 バイトずつ切り出し、それを正規表現と比べると異常終了する。
   LC_ALL=C awk '
@@ -227,8 +238,6 @@ split_simple_commands() {
       end = count < 5 ? index(text, "\002") : 0
       if (!end) {
         while (gsub(/\001[^\001\002]*\002/, "", text)) continue
-        gsub(/^\003|[ \t]\003/, " =", text)
-        gsub(/\003/, "", text)
         print text
         return
       }
@@ -259,12 +268,12 @@ split_simple_commands() {
     }
     function starts_word() { return buf == "" || substr(buf, length(buf) - 1) ~ /[ \t\001]$|[ \t]\002$/ }
     # 空の引用も 1 つの引数なので、語として残す。
-    function leave_quote() { if (starts_word()) buf = buf "."; top-- }
+    function leave_quote() { if (starts_word()) buf = buf (replaced[top] ? replaced[top] : "."); top-- }
     function enter_commands(closer, rest) {
       print "("
       enter(closer)
       outer[top] = rest
-      replaced[top] = 0
+      replaced[top] = ""
       pattern[top] = 0
       array[top] = 0
       # 計算式の << は heredoc ではない。
@@ -278,7 +287,7 @@ split_simple_commands() {
     }
     function add_quoted(ch, escaped) {
       if (ch ~ /[ \t>()]/) ch = unquoted[top] && !escaped && ch ~ /[ \t]/ ? " " : "."
-      if (replaced[top] && ch != " " && starts_word()) buf = buf "\003"
+      if (replaced[top] && ch != " " && starts_word()) buf = buf replaced[top]
       buf = buf ch
     }
     function skip(chars) { while (substr(line, i + 1, 1) ~ chars) i++ }
@@ -292,15 +301,14 @@ split_simple_commands() {
           sub(/[-+=].*/, "", name)
           i += length(name) + 2
           splits = in_commands || unquoted[top]
-          # 引用すると、空でも 1 語になる。
-          if (!splits) buf = buf "\003"
           enter("}")
-          replaced[top] = 1
           unquoted[top] = splits
           optional[top] = substr(line, i, 1) == "+"
+          replaced[top] = optional[top] && replaced[top] != "\004" ? "\003" : "\004"
+          # 引用した値と語の途中の値は、空でも語が残る。
+          if (!first || !splits) buf = buf replaced[top]
           if (optional[top]) buf = buf "\001"
-          # 語の途中の ${名前:-値} と空の ${名前:-} は、別の値にもなる。
-          else if (!first || substr(line, i + 1, 1) == "}") buf = buf "\001$\002"
+          else if (first && splits && substr(line, i + 1, 1) == "}") buf = buf "\001$\002"
         } else {
           i++
           buf = buf "$"
@@ -340,8 +348,8 @@ split_simple_commands() {
       line = $0
       # Windows の jq.exe は改行を CRLF で出力する。
       sub(/\r$/, "", line)
-      # 展開した値を示す印と区別する。\001 と \002 は空になりうる範囲を囲み、\003 は値から来た語の先頭に付く。
-      gsub(/[\001-\003]/, "", line)
+      # 展開した値の印と区別する。\001 と \002 は、空になりうる範囲を囲む。
+      gsub(/[\001-\004]/, "", line)
       if (kind[top] == "<<" && !continued) {
         if (strip[body[top]]) sub(/^\t+/, "", line)
         closer = delimiter[body[top]]
@@ -377,7 +385,7 @@ split_simple_commands() {
           enter(substr(line, i - 1, 1) == "$" ? "$\047" : "\047")
         } else if (!in_commands) {
           if (kind[top] != "<<") add_quoted(ch)
-        } else if (ch == "#" && starts_word()) {
+        } else if (ch == "#" && starts_word() && substr(line, i - 1, 1) != "}") {
           break
         } else if (ch ~ /[<>]/ && substr(line, i + 1, 1) == "(") {
           i++
