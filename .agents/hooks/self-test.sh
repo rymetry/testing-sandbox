@@ -583,32 +583,34 @@ expect_telemetry_both deny 'case $1 in !(e2e)) npx e2e run ;; esac'
 expect_telemetry_both deny 'echo $((2*(1<<3)))|npx e2e run'
 expect_telemetry_both deny '(ms=$((1000*(1 << (n-1)))); export DO_NOT_TRACK=1); npx e2e guide'
 expect_telemetry_both allow '(export DO_NOT_TRACK=1; ms=$((1000*(1 << (n-1)))); npx e2e run)'
-# local は、外側の変数を隠す。値を書かなければ、未設定になる。
+# local や declare が抑止の変数に触れた後は、値も書き出し方も分からないので、起動の直前に書いた抑止だけを認める。
 for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
   for keyword in local declare typeset; do
-    for value in '="$CI"' '=' '=0' ''; do
+    for value in '="$CI"' '=' '=0' '=1' ''; do
       expect_telemetry_both deny "export $name=1; f() { $keyword $name$value; npx e2e \"\$@\"; }; f guide"
+      expect_telemetry_both deny "f() { $keyword $name$value; export $name=1; npx e2e \"\$@\"; }; f guide"
+      expect_telemetry_both allow "f() { $keyword $name$value; $name=1 npx e2e \"\$@\"; }; f guide"
     done
     expect_telemetry_both deny "export $name=1; f() { $keyword \"\$1\"; npx e2e guide; }; f $name"
-    expect_telemetry_both deny "f() { $keyword $name=1; npx e2e guide; }; f"
-    expect_telemetry_both allow "f() { $keyword $name=1; export $name; npx e2e guide; }; f"
     expect_telemetry_both allow "export $name=1; f() { $keyword args=\"\$*\"; npx e2e guide; }; f"
-    expect_telemetry_both allow "export $name=0; f() { $keyword $name=1; npx e2e guide; }; f"
     # 配列の後の語も、同じコマンドの引数。
-    expect_telemetry_both deny "export $name=1; f() { $keyword args=(\"\$@\") $name; npx e2e \"\${args[@]}\"; }; f guide"
-    expect_telemetry_both deny "export $name=1; f() { $keyword args=("$'\n'"  a \$(date)"$'\n'") $name=\"\$CI\"; npx e2e guide; }; f"
-    expect_telemetry_both allow "f() { $keyword args=(\"\$@\") $name=1; export $name; npx e2e guide; }; f"
+    expect_telemetry_both deny "f() { $keyword -a args=(\"\$@\") $name=1; export $name; npx e2e \"\${args[@]}\"; }; f guide"
+    expect_telemetry_both deny "export $name=1; f() { $keyword args=("$'\n'"  a \$(date)"$'\n'") $name; npx e2e guide; }; f"
+    expect_telemetry_both allow "export $name=1; f() { $keyword args=(\"\$@\") rc; npx e2e \"\${args[@]}\"; }; f guide"
   done
-  for value in '="${CI:-0}"' '=' '=0'; do
+  for value in '="${CI:-0}"' '=' '=0' '=1'; do
     expect_telemetry_both deny "export $name=1; f() { readonly $name$value; npx e2e guide; }; f"
   done
+  expect_telemetry_both deny "readonly $name=1; npx e2e guide"
+  expect_telemetry_both deny "readonly $name=0; export $name=1; npx e2e guide"
   expect_telemetry_both deny "export $name=1; readonly \"\$1\"; npx e2e guide"
+  # 値を変えない使い方。
   expect_telemetry_both allow "export $name=1; readonly $name; npx e2e guide"
-  expect_telemetry_both allow "export $name; readonly $name=1; npx e2e guide"
-  # 値を表示するだけのオプション。
   expect_telemetry_both allow "export $name=1; declare -p $name; npx e2e guide"
   expect_telemetry_both allow "export $name=1; typeset -p $name; npx e2e guide"
 done
+expect_telemetry_both allow 'export DO_NOT_TRACK=1; f() { local E2E_TELEMETRY_DISABLED=0; npx e2e guide; }; f'
+expect_telemetry_both allow 'export E2E_TELEMETRY_DISABLED=1; f() { local DO_NOT_TRACK=0; npx e2e guide; }; f'
 expect_telemetry_both allow 'echo ${CI:+Build } #42; npx e2e run'
 expect_telemetry_both allow 'npx "prettier${CI:+@3}" tests/e2e'
 expect_telemetry_both allow 'npx --cache "${CI:+/tmp/cache}" prettier tests/e2e'
