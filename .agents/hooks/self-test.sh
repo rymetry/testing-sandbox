@@ -212,7 +212,7 @@ expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 REPORT=$(date +%s) npx e2e
 expect_telemetry_both allow 'out="`E2E_TELEMETRY_DISABLED=1 npx e2e list`"'
 expect_telemetry_both deny 'out="$(case a in a) npx e2e list ;; esac)"'
 expect_telemetry_both allow 'echo "$(case a in (a) :;; esac) && npx e2e run"'
-expect_telemetry_both deny 'case ")" in ")") npx e2e run ;; esac'
+expect_telemetry_both allow 'export DO_NOT_TRACK=1; case ")" in "(") : ;; ")") npx e2e run ;; esac'
 expect_telemetry_both deny 'npx --prefix $(pwd) e2e run'
 expect_telemetry_both deny 'npx e2e run tests/@(a|b).e2e.ts'
 expect_telemetry_both deny 'X=${Y:-a b} npx e2e run'
