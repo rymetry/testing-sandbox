@@ -111,7 +111,7 @@ is_e2e_without_telemetry_opt_out() {
     esac
     # 変数名に、値の分からない展開があると、どの変数にもなりうるので、抑止が消えたとみなす。
     case "$state ${marked%%=*}" in
-      'export '*[$'$\003']*) e2e_disabled_value=0 dnt_value=0 ;;
+      'export '*[$'$\003']*) e2e_disabled_value=0 dnt_value=0; continue ;;
       'unset '*[$'$\003']*) e2e_disabled_value=0 e2e_disabled_exported=0 dnt_value=0 dnt_exported=0 ;;
       'cmd '*[$'$\003']*)
         # env では、値しだいで、抑止を消すオプションや代入にもなる。短いオプションは、read_launcher_option が調べる。
@@ -234,7 +234,7 @@ split_simple_commands() {
       top = 0
       case_word = "^[ \t]*((if|then|elif|else|while|until|do|time([ \t]+-p)?|!|[{])[ \t]+)*case[ \t]"
     }
-    # ${名前:+値} は空にもなるので、値がある場合とない場合の行を出力する。
+    # ${名前:+値} や ${名前:-} は空にもなるので、値がある場合とない場合の行を出力する。
     # 組み合わせが増えすぎないよう、6 つ目からは値がない場合だけにする。
     function print_variants(text, count,    start, end) {
       end = count < 5 ? index(text, "\002") : 0
@@ -309,11 +309,16 @@ split_simple_commands() {
           i += length(name) + 2
           enter("}")
           unquoted[top] = in_commands || unquoted[top - 1]
-          optional[top] = substr(line, i, 1) == "+"
-          # ${名前:+値} は、値があるかないかのどちらかなので、文字どおりに読める。引用したものは、空でも語が残る。
-          if (!optional[top] || !unquoted[top]) replaced[top] = 1
-          if (replaced[top]) buf = buf "\003"
+          # ${名前:+値} は、値があるかないかのどちらかなので、文字どおりに読める。
+          known = substr(line, i, 1) == "+"
+          following = substr(line, i + 1, 1)
+          # 引用した語は、空でも残る。
+          kept = !unquoted[top] && starts_word()
+          optional[top] = known || !kept && (name !~ /:/ || following == "}")
+          if (!known) replaced[top] = 1
+          if (kept) buf = buf "\003"
           if (optional[top]) buf = buf "\001"
+          if (!known && following !~ /[ \t]/) buf = buf "\003"
         } else {
           i++
           buf = buf "$"
