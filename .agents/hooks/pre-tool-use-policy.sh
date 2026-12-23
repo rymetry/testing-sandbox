@@ -49,6 +49,9 @@ is_truthy_opt_out() {
 # 同一コマンドライン内で引き継がれる変数を追う。value は抑止する値か、exported は子プロセスに渡るか。
 e2e_disabled_value=0 e2e_disabled_exported=0
 dnt_value=0 dnt_exported=0
+# local や declare が触れた変数は、関数の中か、配列か、どの属性かで、値も書き出し方も変わる。
+# それ以後は、引き継がれた抑止を信用せず、起動の直前に書いた抑止だけを認める。
+e2e_disabled_trusted=1 dnt_trusted=1
 
 # 以下の 2 つは、is_e2e_without_telemetry_opt_out の変数を変える。
 drop_inherited() {
@@ -94,7 +97,8 @@ read_launcher_option() {
 is_e2e_without_telemetry_opt_out() {
   local state=cmd launcher='' unsure='' word marked e2e_disabled dnt
   local assigned_e2e_disabled="$e2e_disabled_value" assigned_dnt="$dnt_value"
-  e2e_disabled=$((e2e_disabled_value & e2e_disabled_exported)) dnt=$((dnt_value & dnt_exported))
+  e2e_disabled=$((e2e_disabled_value & e2e_disabled_exported & e2e_disabled_trusted))
+  dnt=$((dnt_value & dnt_exported & dnt_trusted))
   for word in "$@"; do
     # リダイレクトはコマンドのどこにでも書ける。
     case "$word" in '>'*) continue ;; esac
@@ -112,7 +116,8 @@ is_e2e_without_telemetry_opt_out() {
     esac
     # 変数名に、値の分からない展開があると、どの変数にもなりうるので、抑止が消えたとみなす。
     case "$state ${marked%%=*}" in
-      'export '*[$'$\003']*|'local '*[$'$\003']*|'readonly '*[$'$\003']*) e2e_disabled_value=0 dnt_value=0; continue ;;
+      'export '*[$'$\003']*) e2e_disabled_value=0 dnt_value=0; continue ;;
+      'declare '*[$'$\003']*|'readonly '*[$'$\003']*) e2e_disabled_trusted=0 dnt_trusted=0 ;;
       'unset '*[$'$\003']*) e2e_disabled_value=0 e2e_disabled_exported=0 dnt_value=0 dnt_exported=0 ;;
       'cmd '*[$'$\003']*)
         # env では、値しだいで、抑止を消すオプションや代入にもなる。短いオプションは、read_launcher_option が調べる。
@@ -133,7 +138,7 @@ is_e2e_without_telemetry_opt_out() {
           [A-Za-z_]*=*) ;;
           export) state=export ;;
           unset) state=unset ;;
-          local|declare|typeset) state=local ;;
+          local|declare|typeset) state=declare ;;
           readonly) state=readonly ;;
           -*)
             [ "$launcher" != 'timeout $' ] || state=timeout launcher=timeout
@@ -183,17 +188,12 @@ is_e2e_without_telemetry_opt_out() {
           DO_NOT_TRACK) dnt_exported=1 ;;
         esac
         ;;
-      local|readonly)
-        # 書き出した変数の値を変えても、書き出す印は残る。local で値を書かないと、bash 3.2 では未設定になる。
+      declare|readonly)
         case "$state $word" in
-          # declare -p は、値を表示するだけ。
-          'local -'*p*) return 1 ;;
-          *' E2E_TELEMETRY_DISABLED='*|'local E2E_TELEMETRY_DISABLED')
-            if is_truthy_opt_out "${word#*=}"; then e2e_disabled_value=1; else e2e_disabled_value=0; fi
-            ;;
-          *' DO_NOT_TRACK='*|'local DO_NOT_TRACK')
-            if is_truthy_opt_out "${word#*=}"; then dnt_value=1; else dnt_value=0; fi
-            ;;
+          # declare -p は、値を表示するだけ。readonly 名前 も、値を変えない。
+          'declare -'*p*) return 1 ;;
+          *' E2E_TELEMETRY_DISABLED='*|'declare E2E_TELEMETRY_DISABLED') e2e_disabled_trusted=0 ;;
+          *' DO_NOT_TRACK='*|'declare DO_NOT_TRACK') dnt_trusted=0 ;;
         esac
         ;;
       unset)
