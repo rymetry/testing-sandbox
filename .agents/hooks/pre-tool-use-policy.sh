@@ -225,7 +225,7 @@ is_e2e_without_telemetry_opt_out() {
 # 引用符と heredoc の中の文言（`npx e2e` など）をコマンドと誤検出しないよう、シェルの入れ子をたどって
 # 単純コマンドごとに 1 行で出力する。サブシェルとコマンド置換の前後には、( と ) だけの行を出力する。
 # 値しだいで変わるコマンドは、( の後に候補を並べ、候補ごとに | だけの行を、最後に & だけの行を出力する。
-# 呼び出し元が単語に分けて読めるよう、引用した空白と > ( ) | & は . に、$( ) は $ に、$(( )) は 0 に、
+# 呼び出し元が単語に分けて読めるよう、引用した空白と > ( ) ] | & は . に、$( ) は $ に、$(( )) は 0 に、
 # リダイレクトは > で始まる 1 語に置き換える。${名前:-値} のように、別の値にもなるものには \003 を、空でも引用で残る語には
 # \004 を付ける。
 split_simple_commands() {
@@ -236,7 +236,7 @@ split_simple_commands() {
       top = 0
       command_start = "^[ \t]*((if|then|elif|else|while|until|do|time([ \t]+-p)?|!|[{])[ \t]+)*"
       case_word = command_start "case[ \t]"
-      test_word = command_start "[[][[][ \t]"
+      test_word = command_start "[[][[]([ \t(]|$)"
     }
     function drop_optional(text) {
       while (gsub(/\001[^\001\002]*\002/, "", text)) continue
@@ -282,7 +282,7 @@ split_simple_commands() {
       operator[top] = ""
     }
     # [[ ]] の中の && や ( ) は、コマンドを区切らない。
-    function in_test() { return buf ~ test_word && buf !~ /[ \t][]][]]([ \t]|$)/ }
+    function in_test() { return buf ~ test_word && buf !~ /[ \t)][]][]]([ \t]|$)/ }
     function starts_word() { return buf == "" || substr(buf, length(buf) - 1) ~ /[ \t]\002?$/ }
     # 空の引用も 1 つの引数なので、語として残す。
     function leave_quote() { if (starts_word() || substr(buf, length(buf)) == "\002") buf = buf "\004"; top-- }
@@ -303,7 +303,7 @@ split_simple_commands() {
       buf = outer[top--]
     }
     function add_quoted(ch, escaped) {
-      if (ch ~ /[ \t>()|&]/) ch = unquoted[top] && !escaped && ch ~ /[ \t]/ ? " " : "."
+      if (ch ~ /[] \t>()|&]/) ch = unquoted[top] && !escaped && ch ~ /[ \t]/ ? " " : "."
       if (replaced[top] && ch != " " && starts_word()) buf = buf "\003"
       buf = buf ch
     }
@@ -397,7 +397,7 @@ split_simple_commands() {
           ch = substr(line, ++i, 1)
           if (kind[top] != "<<") add_quoted(ch, 1)
         } else if (in_commands && ch ~ /[&|()]/ && in_test()) {
-          add_quoted(ch)
+          buf = buf ch
         } else if (in_commands && pattern[top] && (ch ~ /[|)]/ || ch == "(" && buf ~ /^[ \t]*$/)) {
           buf = ""
           if (ch == ")") pattern[top] = 0
