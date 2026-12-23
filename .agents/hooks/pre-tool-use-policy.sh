@@ -112,7 +112,7 @@ is_e2e_without_telemetry_opt_out() {
     esac
     # 変数名に、値の分からない展開があると、どの変数にもなりうるので、抑止が消えたとみなす。
     case "$state ${marked%%=*}" in
-      'export '*[$'$\003']*|'local '*[$'$\003']*) e2e_disabled_value=0 dnt_value=0; continue ;;
+      'export '*[$'$\003']*|'local '*[$'$\003']*|'readonly '*[$'$\003']*) e2e_disabled_value=0 dnt_value=0; continue ;;
       'unset '*[$'$\003']*) e2e_disabled_value=0 e2e_disabled_exported=0 dnt_value=0 dnt_exported=0 ;;
       'cmd '*[$'$\003']*)
         # env では、値しだいで、抑止を消すオプションや代入にもなる。短いオプションは、read_launcher_option が調べる。
@@ -134,6 +134,7 @@ is_e2e_without_telemetry_opt_out() {
           export) state=export ;;
           unset) state=unset ;;
           local|declare|typeset) state=local ;;
+          readonly) state=readonly ;;
           -*)
             [ "$launcher" != 'timeout $' ] || state=timeout launcher=timeout
             marked=${marked#$'\003'}
@@ -182,13 +183,17 @@ is_e2e_without_telemetry_opt_out() {
           DO_NOT_TRACK) dnt_exported=1 ;;
         esac
         ;;
-      local)
-        # 書き出した変数を隠しても、書き出す印は残る。値を書かないと、bash 3.2 では未設定になる。
-        case "$word" in
-          E2E_TELEMETRY_DISABLED|E2E_TELEMETRY_DISABLED=*)
+      local|readonly)
+        # 書き出した変数の値を変えても、書き出す印は残る。local で値を書かないと、bash 3.2 では未設定になる。
+        case "$state $word" in
+          # declare -p は、値を表示するだけ。
+          'local -'*p*) return 1 ;;
+          *' E2E_TELEMETRY_DISABLED='*|'local E2E_TELEMETRY_DISABLED')
             if is_truthy_opt_out "${word#*=}"; then e2e_disabled_value=1; else e2e_disabled_value=0; fi
             ;;
-          DO_NOT_TRACK|DO_NOT_TRACK=*) if is_truthy_opt_out "${word#*=}"; then dnt_value=1; else dnt_value=0; fi ;;
+          *' DO_NOT_TRACK='*|'local DO_NOT_TRACK')
+            if is_truthy_opt_out "${word#*=}"; then dnt_value=1; else dnt_value=0; fi
+            ;;
         esac
         ;;
       unset)
@@ -472,10 +477,13 @@ split_simple_commands() {
           flush()
           defining[top] = 1
         } else if (ch == "(") {
+          # 配列は、代入の値になる 1 語。
           is_array = buf ~ /=$/
-          flush()
-          defining[top] = 0
-          enter_commands(")", "")
+          if (!is_array) {
+            flush()
+            defining[top] = 0
+          }
+          enter_commands(")", is_array ? buf "." : "")
           array[top] = is_array
           if (arithmetic[top - 1]) arithmetic[top] = 1
         } else if (ch ~ /[;&|)]/) {
