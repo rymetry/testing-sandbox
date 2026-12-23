@@ -243,7 +243,10 @@ for separator in ';' '|' '&' '</dev/null;' '>/dev/null;'; do
   expect_telemetry_both deny "case \$a in 1) :;; esac$separator npx e2e run | tee e2e.log"
 done
 expect_telemetry_both deny $'case $a in\n\t1) :;;\n\t\tesac\nnpx e2e run | tee e2e.log'
+expect_telemetry_both deny $'grep -n case e2e.sh\nnpx e2e run'
 expect_telemetry_both deny 'function f { case $1 in e2e) npx e2e run ;; esac; }; f e2e'
+expect_telemetry_both allow $'case $1\nin unit|e2e) npm run test:e2e ;; esac'
+expect_telemetry_both deny 'echo "$(case $1 in @(lint|unit)) npm test ;; *) npx e2e run ;; esac)"'
 expect_telemetry_both deny $'export DO_NOT_TRACK=1\n(\n  unset DO_NOT_TRACK\n  case $OSTYPE # OS\n\n  in\n    darwin*) npx e2e run ;;\n  esac\n)'
 expect_telemetry_both allow 'echo "$(for ((;;)); do break; done) && npx e2e run"'
 expect_telemetry_both allow '[[ -d tests/unit && -d tests/e2e ]] && npm run test:e2e'
@@ -337,6 +340,8 @@ expect_telemetry_both deny 'npm ${CI:+--silent} exec e2e run'
 expect_telemetry_both allow 'npx $LINTER tests/e2e'
 expect_telemetry_both allow '. scripts/e2e'
 expect_telemetry_both allow '2to3 tests/e2e'
+expect_telemetry_both allow 'timeout 300 2to3 tests/e2e'
+expect_telemetry_both allow 'timeout 300 $LINTER tests/e2e'
 expect_telemetry_both deny 'npm --silent exec e2e run'
 for launcher in 'env --ignore-signal=PIPE' 'env -unpm_config_cache' 'env -P./bin'; do
   expect_telemetry_both allow "export DO_NOT_TRACK=1; $launcher npx e2e run"
@@ -362,11 +367,14 @@ for launcher in \
   'nohup timeout 300' \
   'timeout $((5 * 60))' \
   'timeout $(true) 300' \
+  'timeout $(true) $LIMIT' \
   'timeout $(true) -k 5 $LIMIT' \
   'timeout ${CI:+--foreground} -k 5 $LIMIT' \
   'timeout $(true) -k5 $LIMIT' \
   'timeout $(true) --kill-after=5 $LIMIT' \
   'env -C "${ROOT:-}"' \
+  'env -C ${ROOT:-my\ project}' \
+  'env -C ${ROOT:-"my project"}' \
   'timeout --foreground -k 5 $LIMIT' \
   'timeout --kill-after 5 $LIMIT' \
   'timeout -s KILL $LIMIT' \
@@ -394,6 +402,10 @@ for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
     expect_telemetry_both deny "export NODE_ENV=test $optional; npx e2e run"
     expect_telemetry_both deny "env $optional npx e2e run"
   done
+  expect_telemetry_both deny "export $name=1; export $name=0; npx e2e run"
+  expect_telemetry_both deny "$name=1; export NODE_ENV=test \${CI:+$name}; npx e2e run"
+  expect_telemetry_both deny "export $name=1; unset \${CI:+$name}; npx e2e run"
+  expect_telemetry_both deny "export $name=1; env \${CI:+--unset=$name} npx e2e run"
   expect_telemetry_both deny "export $name=1; unset $name; $name=1; npx e2e run"
   expect_telemetry_both deny "export $name=1; unset $name; export $name; npx e2e run"
 done
@@ -409,6 +421,15 @@ expect_telemetry_both deny 'DO_NOT_TRACK=${DO_NOT_TRACK:-0} npx e2e run'
 expect_telemetry_both deny 'DO_NOT_TRACK=${CI:+1} npx e2e run'
 expect_telemetry_both deny 'DO_NOT_TRACK="${1}" npx e2e run'
 expect_telemetry_both deny 'nohup npx e2e run > e2e.log 2>&1 &'
+expect_telemetry_both deny 'timeout 300 e2e run 2>&1 | tail -5'
+expect_telemetry_both deny '\npx e2e run'
+expect_telemetry_both deny 'npx --prefix ${ROOT} e2e run --action-timeout 5000'
+expect_telemetry_both deny '${CI:+xvfb-run ${DEBUG:+-e x.log}} npx e2e run'
+expect_telemetry_both deny '${CI:+xvfb-run ${DEBUG:+-e x.log}} ${CI:+nice ${LEVEL}} npx e2e run'
+expect_telemetry_both deny '${RUNNER:- npx -y} e2e run'
+expect_telemetry_both deny $'cat <<\'EOF\' > note.md\nmemo\nEOF\nnpx e2e run'
+expect_telemetry_both allow 'export DO_NOT_TRACK=1>/dev/null; npx e2e run'
+expect_telemetry_both allow 'npm test | tee >(tail -5) tests/e2e'
 expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 timeout 300 npx e2e run'
 expect_telemetry_both allow 'timeout 300 rg e2e'
 expect_telemetry_both deny $'npx e2\\\ne run'
