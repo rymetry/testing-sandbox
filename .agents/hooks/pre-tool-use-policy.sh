@@ -92,15 +92,6 @@ is_e2e_without_telemetry_opt_out() {
   for word in "$@"; do
     # リダイレクトはコマンドのどこにでも書ける。
     case "$word" in '>'*) continue ;; esac
-    if [ "$state" = launcher_opts ]; then
-      case "$launcher $word" in
-        *' -'*) read_launcher_option "$word" || return 1; continue ;;
-        # timeout は、制限時間の次に実行するコマンドを書く。
-        'timeout '*) state=cmd; continue ;;
-        *' $') continue ;;
-      esac
-      state=cmd
-    fi
     case "$state" in
       cmd)
         case "$word" in
@@ -115,12 +106,11 @@ is_e2e_without_telemetry_opt_out() {
           [A-Za-z_]*=*) ;;
           export) state=export ;;
           unset) state=unset ;;
-          # $( ) だけの語と ${名前:+値} は、空にも、オプションにも、npx にも展開されうる。
-          '$'|'$'*:+*) ;;
-          # timeout のオプションがコマンド置換だけなら、その次が制限時間。
-          [0-9]*) [ "$launcher" = timeout ] || return 1 ;;
-          env|*/env|command|exec|nohup|*/nohup|time|*/time|timeout|*/timeout) state=launcher_opts launcher="${word##*/}" ;;
-          gtimeout|*/gtimeout) state=launcher_opts launcher=timeout ;;
+          -*) [ -n "$launcher" ] && read_launcher_option "$word" || return 1 ;;
+          # $( ) だけの語は、空にも、オプションにも、npx にも展開されうる。
+          '$') ;;
+          env|*/env|command|exec|nohup|*/nohup|time|*/time) launcher="${word##*/}" ;;
+          timeout|*/timeout|gtimeout|*/gtimeout) state=timeout launcher=timeout ;;
           if|then|elif|else|do|while|until|'!'|'{') ;;
           npx|*/npx) state=npx ;;
           npm|*/npm) state=npm launcher=npm ;;
@@ -128,8 +118,14 @@ is_e2e_without_telemetry_opt_out() {
             [ "$e2e_disabled" = 0 ] && [ "$dnt" = 0 ] && return 0
             return 1
             ;;
+          # timeout のオプションが $( ) だけなら、その次が制限時間。
+          [0-9]*) [ "$launcher" = timeout ] || return 1 ;;
           *) return 1 ;;
         esac
+        ;;
+      timeout)
+        # 制限時間の次が、実行するコマンド。
+        case "$word" in -*) read_launcher_option "$word" ;; *) state=cmd ;; esac
         ;;
       export)
         case "$word" in
@@ -151,12 +147,12 @@ is_e2e_without_telemetry_opt_out() {
           DO_NOT_TRACK) dnt_value=0 dnt_exported=0 ;;
         esac
         ;;
-      env_unset) drop_inherited "$word"; state=launcher_opts ;;
-      launcher_opt_val) state=launcher_opts ;;
+      env_unset) drop_inherited "$word"; state=cmd ;;
+      launcher_opt_val) if [ "$launcher" = timeout ]; then state=timeout; else state=cmd; fi ;;
       npm)
         case "$word" in
           --prefix|-C|--userconfig|--cache|--loglevel|--registry|--workspace|-w) state=npm_opt_val ;;
-          -*|'$'|'$'*:+*) ;;
+          -*|'$') ;;
           exec|x) state=npx ;;
           *) return 1 ;;
         esac
@@ -168,7 +164,7 @@ is_e2e_without_telemetry_opt_out() {
           # npm exec の -p は --parseable で、値を取らない。
           -p) [ "$launcher" = npm ] || state=npx_opt_val ;;
           --package|--prefix|-C|--userconfig|--cache|--loglevel|--registry|--workspace|-w) state=npx_opt_val ;;
-          -*|'$'|'$'*:+*) ;;
+          -*|'$') ;;
           e2e|*/e2e|e2e-web|*/e2e-web|e2e@*|@e2e-dev/web|@e2e-dev/web@*)
             [ "$e2e_disabled" = 0 ] && [ "$dnt" = 0 ] && return 0
             return 1
@@ -195,8 +191,17 @@ split_simple_commands() {
       top = 0
       case_word = "^[ \t]*((if|then|elif|else|while|until|do|time([ \t]+-p)?|!|[{])[ \t]+)*case[ \t]+[^ \t]+"
     }
-    # 配列の要素は、コマンドではない。
-    function flush() { if (buf != "" && !array[top]) print buf; buf = "" }
+    function flush(    without) {
+      # 配列の要素は、コマンドではない。
+      if (buf != "" && !array[top]) {
+        # ${名前:+値} は空にもなるので、値のない行も出力する。
+        without = buf
+        if (gsub(/\001[^\002]*\002/, "", without)) print without
+        gsub(/[\001\002]/, "", buf)
+        print buf
+      }
+      buf = ""
+    }
     # case のパターンはコマンドではなく、その ) は ( を閉じない。
     function track_case() {
       if (pattern[top]) {
@@ -206,7 +211,8 @@ split_simple_commands() {
         pattern[top] = 1
       }
     }
-    function enter(closer) { kind[++top] = closer }
+    function enter(closer) { kind[++top] = closer; unquoted[top] = optional[top] = 0 }
+    function starts_word() { return buf == "" || substr(buf, length(buf), 1) ~ /[ \t]/ }
     # 空の引用も 1 つの引数なので、語として残す。
     function enter_quote(closer) {
       if (substr(line, i + 1, 1) == ch) { i++; buf = buf "." } else enter(closer)
@@ -215,7 +221,8 @@ split_simple_commands() {
       print "("
       enter(closer)
       outer[top] = rest
-      pattern[top] = array[top] = 0
+      pattern[top] = 0
+      array[top] = 0
       # 計算式の << は heredoc ではない。
       arithmetic[top] = closer == ")" && substr(line, i + 1, 1) == "("
       buf = ""
@@ -230,9 +237,21 @@ split_simple_commands() {
     # コマンド置換と ${ } は、二重引用符や heredoc の中でも解釈される。
     function enter_expansion(ch) {
       if (ch == "$" && substr(line, i + 1, 1) == "{") {
-        i++
-        buf = buf "$"
-        enter("}")
+        name = substr(line, i + 2, 64)
+        # 語の先頭の ${名前:+値} と ${名前:-値} は、値に置き換えて読む。
+        if (starts_word() && kind[top] != "<<" && name ~ /^[A-Za-z0-9_]+:?[-+=]/) {
+          sub(/[-+=].*/, "", name)
+          i += length(name) + 2
+          splits = in_commands || unquoted[top]
+          enter("}")
+          unquoted[top] = splits
+          optional[top] = substr(line, i, 1) == "+"
+          if (optional[top]) buf = buf "\001"
+        } else {
+          i++
+          buf = buf "$"
+          enter("}")
+        }
         return 1
       }
       if (ch == "$" && substr(line, i + 1, 1) == "(") { i++; ch = ")" }
@@ -289,7 +308,8 @@ split_simple_commands() {
           buf = ""
           if (ch == ")") pattern[top] = 0
         } else if (ch == kind[top]) {
-          if (in_commands) leave_commands(); else top--
+          if (in_commands) leave_commands()
+          else if (optional[top--]) buf = buf "\002"
         } else if (kind[top] == "\047" || kind[top] == "$\047") {
           if (ch == "\047") top--; else add_quoted(ch)
         } else if (enter_expansion(ch)) {
@@ -298,8 +318,9 @@ split_simple_commands() {
         } else if (ch == "\047" && (in_commands || kind[top] == "}" && kind[top - 1] !~ /["<]/)) {
           enter_quote(substr(line, i - 1, 1) == "$" ? "$\047" : "\047")
         } else if (!in_commands) {
-          if (kind[top] != "<<") add_quoted(ch)
-        } else if (ch == "#" && (buf == "" || substr(buf, length(buf), 1) ~ /[ \t]/)) {
+          if (unquoted[top]) buf = buf ch
+          else if (kind[top] != "<<") add_quoted(ch)
+        } else if (ch == "#" && starts_word()) {
           break
         } else if (ch ~ /[<>]/ && substr(line, i + 1, 1) == "(") {
           i++
