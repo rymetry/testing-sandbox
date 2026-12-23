@@ -55,6 +55,7 @@ drop_inherited() {
   case "$1" in
     E2E_TELEMETRY_DISABLED) e2e_disabled=0 ;;
     DO_NOT_TRACK) dnt=0 ;;
+    '='*|'$'*) e2e_disabled=0 dnt=0 ;;
   esac
 }
 
@@ -99,11 +100,15 @@ is_e2e_without_telemetry_opt_out() {
       # リダイレクトはコマンドのどこにでも書ける。
       '>'*) continue ;;
       # 展開した値から起動名とオプションは読むが、抑止は値しだいなので、代入の値は数えない。
+      # 変数名を取る引数が展開なら、どの抑止も消えたとみなすので、印を残す。
       =*)
-        if [ "$state" != export ]; then
-          word="${word#=}"
-          case "$word" in [A-Za-z_]*=*) word="${word%%=*}=" ;; esac
-        fi
+        case "$state" in
+          export|unset|env_unset) ;;
+          *)
+            word="${word#=}"
+            case "$word" in [A-Za-z_]*=*) word="${word%%=*}=" ;; esac
+            ;;
+        esac
         ;;
     esac
     case "$state" in
@@ -161,17 +166,14 @@ is_e2e_without_telemetry_opt_out() {
             ;;
           E2E_TELEMETRY_DISABLED) e2e_disabled_exported=1 ;;
           DO_NOT_TRACK) dnt_exported=1 ;;
-          # 展開した値の中の代入は、抑止を消すかもしれない。
-          =E2E_TELEMETRY_DISABLED=*) e2e_disabled_value=0 ;;
-          =DO_NOT_TRACK=*) dnt_value=0 ;;
-          '$'*) e2e_disabled_value=0 dnt_value=0 ;;
+          '='*|'$'*) e2e_disabled_value=0 dnt_value=0 ;;
         esac
         ;;
       unset)
         case "$word" in
           E2E_TELEMETRY_DISABLED) e2e_disabled_value=0 e2e_disabled_exported=0 ;;
           DO_NOT_TRACK) dnt_value=0 dnt_exported=0 ;;
-          '$'*) e2e_disabled_value=0 dnt_value=0 ;;
+          '='*|'$'*) e2e_disabled_value=0 e2e_disabled_exported=0 dnt_value=0 dnt_exported=0 ;;
         esac
         ;;
       env_unset) drop_inherited "$word"; state=cmd ;;
@@ -225,6 +227,8 @@ split_simple_commands() {
       end = count < 5 ? index(text, "\002") : 0
       if (!end) {
         while (gsub(/\001[^\001\002]*\002/, "", text)) continue
+        gsub(/^\003|[ \t]\003/, " =", text)
+        gsub(/\003/, "", text)
         print text
         return
       }
@@ -253,7 +257,7 @@ split_simple_commands() {
       unquoted[top] = 0
       optional[top] = 0
     }
-    function starts_word() { return buf == "" || substr(buf, length(buf), 1) ~ /[ \t\001]/ }
+    function starts_word() { return buf == "" || substr(buf, length(buf) - 1) ~ /[ \t\001]$|[ \t]\002$/ }
     # 空の引用も 1 つの引数なので、語として残す。
     function leave_quote() { if (starts_word()) buf = buf "."; top-- }
     function enter_commands(closer, rest) {
@@ -274,7 +278,7 @@ split_simple_commands() {
     }
     function add_quoted(ch, escaped) {
       if (ch ~ /[ \t>()]/) ch = unquoted[top] && !escaped && ch ~ /[ \t]/ ? " " : "."
-      if (replaced[top] && ch != " " && starts_word()) buf = buf "="
+      if (replaced[top] && ch != " " && starts_word()) buf = buf "\003"
       buf = buf ch
     }
     function skip(chars) { while (substr(line, i + 1, 1) ~ chars) i++ }
@@ -282,17 +286,21 @@ split_simple_commands() {
     function enter_expansion(ch) {
       if (ch == "$" && substr(line, i + 1, 1) == "{") {
         name = substr(line, i + 2, 64)
-        # 語の先頭の ${名前:+値} と ${名前:-値} は、値に置き換えて読む。${名前:-} は、空か 1 語になる。
-        if (starts_word() && kind[top] != "<<" && name ~ /^[A-Za-z0-9_]+:?[-+=]/) {
+        # ${名前:+値} と ${名前:-値} は、値に置き換えて読む。代入の中では、文字どおりの抑止と区別できないので置き換えない。
+        first = starts_word()
+        if (kind[top] != "<<" && name ~ /^[A-Za-z0-9_]+:?[-+=]/ && (first || buf !~ /=[^ \t]*$/)) {
           sub(/[-+=].*/, "", name)
           i += length(name) + 2
           splits = in_commands || unquoted[top]
+          # 引用すると、空でも 1 語になる。
+          if (!splits) buf = buf "\003"
           enter("}")
           replaced[top] = 1
           unquoted[top] = splits
           optional[top] = substr(line, i, 1) == "+"
           if (optional[top]) buf = buf "\001"
-          else if (splits && substr(line, i + 1, 1) == "}") buf = buf "\001$\002"
+          # 語の途中の ${名前:-値} と空の ${名前:-} は、別の値にもなる。
+          else if (!first || substr(line, i + 1, 1) == "}") buf = buf "\001$\002"
         } else {
           i++
           buf = buf "$"
@@ -332,8 +340,8 @@ split_simple_commands() {
       line = $0
       # Windows の jq.exe は改行を CRLF で出力する。
       sub(/\r$/, "", line)
-      # 値の範囲を示す印と区別する。
-      gsub(/[\001\002]/, "", line)
+      # 展開した値を示す印と区別する。\001 と \002 は空になりうる範囲を囲み、\003 は値から来た語の先頭に付く。
+      gsub(/[\001-\003]/, "", line)
       if (kind[top] == "<<" && !continued) {
         if (strip[body[top]]) sub(/^\t+/, "", line)
         closer = delimiter[body[top]]
