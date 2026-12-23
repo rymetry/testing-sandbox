@@ -48,7 +48,7 @@ json_payload() {
 
 # 判定と理由を 1 行で返す。hook が 0 以外で終わったら、その終了コードも返す。
 decision_of() {
-  bash "$1" | jq -r '"\(.decision) \(.reason // "")"' || echo "exit $?"
+  bash "$1" | jq -r '"\(.decision) \(.reason // "")"' | tr -d '\r' || echo "exit $?"
 }
 
 allowed='0 '
@@ -57,6 +57,16 @@ broken_jq_dir="$sandbox/broken-jq"
 mkdir "$broken_jq_dir"
 printf '#!/bin/sh\nexit 126\n' > "$broken_jq_dir/jq"
 chmod +x "$broken_jq_dir/jq"
+
+crlf_jq_dir="$sandbox/crlf-jq"
+mkdir "$crlf_jq_dir"
+cat > "$crlf_jq_dir/jq" <<'EOF'
+#!/bin/sh
+# Windows の jq.exe と同じく、改行を CRLF で出力する。元の jq が CRLF を出す環境でも、CR を重ねない。
+"$REAL_JQ" "$@" | awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }'
+EOF
+chmod +x "$crlf_jq_dir/jq"
+
 expect 'policy allows installing jq without a working jq' "$allowed" \
   "$(PATH="$broken_jq_dir:$PATH" result_of bash "$hooks_dir/pre-tool-use-policy.sh" \
     <<< '{"tool_input":{"command":"brew install jq"}}')"
@@ -162,6 +172,25 @@ expect_telemetry_both deny $'npx \\\n  @e2e-dev/web install chromium'
 expect_telemetry_both allow $'E2E_TELEMETRY_DISABLED=1 \\\n  npx e2e run'
 expect_telemetry_both deny $'npm run build && \nnpx e2e run'
 expect_telemetry_both deny $'echo \'x\\\'\nnpx e2e run'
+expect_telemetry_both deny 'X=1 npx e2e run'
+expect_telemetry_both deny 'env X=1 npx e2e run'
+expect_telemetry_both deny 'REPORTER="list json" npx e2e run'
+expect_telemetry_both deny 'REPORTER=list\ json npx e2e run'
+expect_telemetry_both deny '2>/dev/null npx e2e run'
+expect_telemetry_both deny '> out.log npx e2e run'
+expect_telemetry_both deny '2>"my log" npx e2e run'
+expect_telemetry_both deny '2>&1 npx e2e run'
+expect_telemetry_both deny '&>/dev/null npx e2e run'
+expect_telemetry_both deny '{log}>out.log npx e2e run'
+expect_telemetry_both deny 'npx 2>/dev/null e2e run'
+expect_telemetry_both deny $'cat <<<word\nnpx e2e run'
+expect_telemetry_both deny 'cat <(npx e2e list)'
+expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 2>/dev/null npx e2e run'
+expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 &>/dev/null npx e2e run'
+expect_telemetry_both allow '>e2e ls'
+for command in 'npx e2e' $'npx e2e\nls'; do
+  REAL_JQ="$(command -v jq)" PATH="$crlf_jq_dir:$PATH" expect_telemetry_both deny "$command"
+done
 
 expect 'json decision passes on the reason for a denial' \
   "$(jq -cn --arg reason "$telemetry_blocked_reason" '{decision: "deny", reason: $reason}') 0" \
@@ -278,14 +307,6 @@ stop_again_in_worktree="$(stop_in "$worktree" true)"
 expect 'stop-verify reports markers in the worktree on retry' "0|{\"systemMessage\":\"$unresolved\"}|" \
   "$(run_stop "$stop_again_in_worktree")"
 
-crlf_jq_dir="$sandbox/crlf-jq"
-mkdir "$crlf_jq_dir"
-cat > "$crlf_jq_dir/jq" <<'EOF'
-#!/bin/sh
-# Windows の jq.exe と同じく、改行を CRLF で出力する。元の jq が CRLF を出す環境でも、CR を重ねない。
-"$REAL_JQ" "$@" | awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }'
-EOF
-chmod +x "$crlf_jq_dir/jq"
 expect 'stop-verify reads the session folder if jq writes CRLF' "2||$unresolved" \
   "$(REAL_JQ="$(command -v jq)" PATH="$crlf_jq_dir:$PATH" run_stop "$stop_in_worktree")"
 
