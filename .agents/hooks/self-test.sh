@@ -404,7 +404,8 @@ for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
   done
   expect_telemetry_both allow "env \${CI:+-i} $name=1 npx e2e run"
   expect_telemetry_both allow "env \$(true) $name=1 npx e2e run"
-  for optional in "\${CI:+$name=1}" "\"\${EXTRA:-$name=1}\"" "\${EXTRA:-\"$name=1\"}"; do
+  for optional in "\${CI:+$name=1}" "\"\${EXTRA:-$name=1}\"" "\${EXTRA:-\"$name=1\"}" \
+    "\${EXTRA:-CI=1 $name=1}" "\${EXTRA:-CI=1 \"$name=1\"}"; do
     expect_telemetry_both deny "export NODE_ENV=test $optional; npx e2e run"
     expect_telemetry_both deny "env $optional npx e2e run"
   done
@@ -429,11 +430,25 @@ for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
   expect_telemetry_both deny $'export\t${CI:+'"$name=1}; npx e2e run"
   for launcher in 'env -u "$key"' 'env -u"$key"' 'env --unset="$key"' 'env -u "${key:-CI}"' 'env -u${key:-CI}' \
     'env -u "E2E_$key"' 'env -u"E2E_$key"' 'env --unset="E2E_$key"' 'env -u "E2E_${key:-DEBUG}"' 'env "${EXTRA:-CI=1}"' \
-    'env ${OPTS:--v}' 'env "E2E_$key=0"' 'env "E2E_${key:-DEBUG}=0"'; do
+    'env ${OPTS:--v}' 'env "E2E_$key=0"' 'env "E2E_${key:-DEBUG}=0"' \
+    'env ${CLEAN:+-u${key:-CI}}' 'env -v"$clean"' 'env -v"${clean:-0}"' 'env "--$mode"' 'env "${mode:---debug}"'; do
     expect_telemetry_both deny "export $name=1; $launcher npx e2e run"
     expect_telemetry_both allow "export $name=1; $launcher $name=1 npx e2e run"
   done
+  for launcher in 'env -C"$PWD"' 'env -vC"$PWD"' 'env -C"${ROOT:-.}"' 'env ${CI:+-u CI}' 'env ${CI:+-uCI} ${CI:+CI=1}'; do
+    expect_telemetry_both allow "export $name=1; $launcher npx e2e run"
+  done
   expect_telemetry_both deny "export $name=1; unset \${CI:+$name}; npx e2e run"
+  expect_telemetry_both allow "export $name=1; unset \${CI:+DEBUG}; npx e2e run"
+  expect_telemetry_both allow "echo \${CI:+CI}; export $name=1 \${CI:+CI=1}; npx e2e run"
+  expect_telemetry_both deny "$name=1 \${CI:+npx e2e list}; export $name; npx e2e run"
+  expect_telemetry_both deny "$name=1 \${CI:+echo CI}; export $name; npx e2e run"
+  expect_telemetry_both deny "$name=1 \$(command -v xvfb-run); export $name; npx e2e run"
+  expect_telemetry_both deny "\$(command -v xvfb-run) $name=1; export $name; npx e2e run"
+  expect_telemetry_both deny "export $name=1; $name=0 \$(true); npx e2e run"
+  expect_telemetry_both allow "$name=1; \$(command -v xvfb-run); export $name; npx e2e run"
+  expect_telemetry_both allow "(export $name=1; echo \${CI:+CI}; npx e2e run)"
+  expect_telemetry_both deny "(export $name=1; echo \${CI:+CI}); npx e2e run"
   expect_telemetry_both deny "export $name=1; env \${CI:+--unset=$name} npx e2e run"
   expect_telemetry_both deny "export $name=1; unset $name; $name=1; npx e2e run"
   expect_telemetry_both deny "export $name=1; unset $name; export $name; npx e2e run"
@@ -454,13 +469,18 @@ expect_telemetry_both deny 'timeout 300 e2e run 2>&1 | tail -5'
 expect_telemetry_both deny '\npx e2e run'
 expect_telemetry_both deny 'npx --prefix ${ROOT} e2e run --action-timeout 5000'
 expect_telemetry_both deny 'npx --prefix ${ROOT:-} e2e run'
+expect_telemetry_both deny 'npx --cache ${CI:+""} e2e run'
+for word in '")"' '"|"' '"&"'; do
+  expect_telemetry_both deny "$word; npx e2e run"
+done
+expect_telemetry_both deny 'env ${OPTS:---chdir /tmp} npx e2e run'
 expect_telemetry_both deny 'npx ${FLAGS:-} e2e run'
 expect_telemetry_both deny 'npx "${FLAGS:-}" e2e run'
 expect_telemetry_both deny 'npx ${FLAGS:-""} e2e run'
 expect_telemetry_both deny 'npx --cache ${LOCAL_CACHE:-} ${CI:+/tmp/npm-cache} e2e run'
 expect_telemetry_both deny 'env ${CLEAN:+-i} ${CI:+xvfb-run} npx e2e run'
 expect_telemetry_both deny 'export DO_NOT_TRACK=1; env ${CLEAN:+-i} ${CI:+xvfb-run} npx e2e run'
-expect_telemetry_both deny '${A:+x} ${B:+x} ${C:+x} ${D:+x} ${E:+x} ${F:+x} npx e2e run'
+expect_telemetry_both deny '${A:+x} ${B:+x} ${C:+x} ${D:+x} ${E:+x} ${F:+xvfb-run} npx e2e run'
 expect_telemetry_both deny 'DO_NOT_TRACK=1 env ${A:+-v} ${B:+-uB} ${C:+-uC} ${D:+-uD} ${E:+-uDO_NOT_TRACK} npx e2e run'
 expect_telemetry_both deny 'NODE_ENV=test npx "e2e${CI:+@0.26.1}" run'
 expect_telemetry_both deny 'npx e2e${VERSION:+@$VERSION} run'
