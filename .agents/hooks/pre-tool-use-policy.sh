@@ -2,7 +2,9 @@
 set -uo pipefail
 
 output=exit-code
-command_filter='[.tool_input.command // empty] | flatten | join(" ")'
+# 配列は、シェルに渡すスクリプトなら最後の要素を、それ以外は引数の境界を保った文字列を判定する。
+command_filter='.tool_input.command |
+  if type != "array" then . elif (.[0] | test("(^|/)(ba|da|z)?sh$")) then .[-1] else @sh end'
 if [ "${1:-}" = --json-decision ]; then
   output=json
   command_filter='.toolCall.args.CommandLine'
@@ -26,7 +28,7 @@ deny() {
 # jq を入れるコマンドまで止めないよう、jq がない、または動かないときは判定しない。
 jq -n 1 >/dev/null 2>&1 || allow
 
-command_line="$(jq -er "$command_filter"' | select(length > 0) | gsub("\\\\\n"; " ")' 2>/dev/null)" ||
+command_line="$(jq -er "$command_filter"' | strings | select(length > 0)' 2>/dev/null)" ||
   deny 'Blocked: hook が実行するコマンドを入力から取り出せませんでした。'
 
 is_truthy_opt_out() {
@@ -36,13 +38,15 @@ is_truthy_opt_out() {
   esac
 }
 
-# export / unset による同一コマンドライン内のテレメトリ抑止状態の引き継ぎを追う。
-exported_e2e_disabled=0
-exported_dnt=0
+# 同一コマンドライン内で引き継がれる変数を追う。value は抑止する値か、exported は子プロセスに渡るか。
+e2e_disabled_value=0 e2e_disabled_exported=0
+dnt_value=0 dnt_exported=0
 
 # 単純コマンド 1 つ分の単語を受け取り、テレメトリ抑止なしで e2e / e2e-web CLI を直接起動するなら 0 を返す。
 is_e2e_without_telemetry_opt_out() {
-  local state=cmd e2e_disabled="$exported_e2e_disabled" dnt="$exported_dnt" word
+  local state=cmd word e2e_disabled dnt
+  local assigned_e2e_disabled="$e2e_disabled_value" assigned_dnt="$dnt_value"
+  e2e_disabled=$((e2e_disabled_value & e2e_disabled_exported)) dnt=$((dnt_value & dnt_exported))
   for word in "$@"; do
     # リダイレクトはコマンドのどこにでも書ける。
     case "$word" in '>'*) continue ;; esac
@@ -51,15 +55,19 @@ is_e2e_without_telemetry_opt_out() {
         case "$word" in
           E2E_TELEMETRY_DISABLED=*)
             if is_truthy_opt_out "${word#*=}"; then e2e_disabled=1; else e2e_disabled=0; fi
+            assigned_e2e_disabled="$e2e_disabled"
             ;;
           DO_NOT_TRACK=*)
             if is_truthy_opt_out "${word#*=}"; then dnt=1; else dnt=0; fi
+            assigned_dnt="$dnt"
             ;;
           [A-Za-z_]*=*) ;;
           export) state=export ;;
           unset) state=unset ;;
-          env) state=env ;;
-          command|exec|time|if|then|elif|else|do|while|until|'!'|'{') ;;
+          env|*/env) state=env ;;
+          # コマンド置換だけの語は、空にも npx にも展開されうる。
+          .) ;;
+          command|exec|time|-p|--|if|then|elif|else|do|while|until|'!'|'{') ;;
           npx|*/npx) state=npx ;;
           npm|*/npm) state=npm ;;
           e2e|*/e2e|e2e-web|*/e2e-web)
@@ -73,18 +81,22 @@ is_e2e_without_telemetry_opt_out() {
         case "$word" in
           -*) ;;
           E2E_TELEMETRY_DISABLED=*)
-            if is_truthy_opt_out "${word#*=}"; then exported_e2e_disabled=1; else exported_e2e_disabled=0; fi
+            if is_truthy_opt_out "${word#*=}"; then e2e_disabled_value=1; else e2e_disabled_value=0; fi
+            e2e_disabled_exported=1
             ;;
           DO_NOT_TRACK=*)
-            if is_truthy_opt_out "${word#*=}"; then exported_dnt=1; else exported_dnt=0; fi
+            if is_truthy_opt_out "${word#*=}"; then dnt_value=1; else dnt_value=0; fi
+            dnt_exported=1
             ;;
+          E2E_TELEMETRY_DISABLED) e2e_disabled_exported=1 ;;
+          DO_NOT_TRACK) dnt_exported=1 ;;
         esac
         ;;
       unset)
         case "$word" in
           -*) ;;
-          E2E_TELEMETRY_DISABLED) exported_e2e_disabled=0 ;;
-          DO_NOT_TRACK) exported_dnt=0 ;;
+          E2E_TELEMETRY_DISABLED) e2e_disabled_value=0 e2e_disabled_exported=0 ;;
+          DO_NOT_TRACK) dnt_value=0 dnt_exported=0 ;;
         esac
         ;;
       env)
@@ -121,7 +133,7 @@ is_e2e_without_telemetry_opt_out() {
       env_opt_val) state=env ;;
       npm)
         case "$word" in
-          --prefix|-C|--userconfig|--cache) state=npm_opt_val ;;
+          --prefix|-C|--userconfig|--cache|--loglevel|--registry|--workspace|-w) state=npm_opt_val ;;
           -*) ;;
           exec|x) state=npx ;;
           *) return 1 ;;
@@ -130,7 +142,9 @@ is_e2e_without_telemetry_opt_out() {
       npm_opt_val) state=npm ;;
       npx)
         case "$word" in
-          -p|--package|-c|--call|--workspace|-w|--prefix) state=npx_opt_val ;;
+          -p|--package|-c|--call|--prefix|-C|--userconfig|--cache|--loglevel|--registry|--workspace|-w)
+            state=npx_opt_val
+            ;;
           --) state=npx_cmd ;;
           -*) ;;
           e2e|*/e2e|e2e-web|*/e2e-web|e2e@*|@e2e-dev/web|@e2e-dev/web@*)
@@ -152,114 +166,165 @@ is_e2e_without_telemetry_opt_out() {
         ;;
     esac
   done
+  # コマンドのない代入は、シェルの変数を変える。
+  [ "$state" != cmd ] || e2e_disabled_value="$assigned_e2e_disabled" dnt_value="$assigned_dnt"
   return 1
 }
 
-# コミットメッセージや heredoc 内の文言（`npx e2e` など）をコマンドとして誤検出しないよう、
-# 引用符と heredoc 本文を考慮して単純コマンド単位へ分割する。
-# 呼び出し元が空白で単語に分けられるよう、引用した空白と > は . に、リダイレクトは > で始まる 1 語に置き換える。
-# 二重引用符の中でも $( ) は実行されるので、中身を別のコマンドとして分ける。
-# バッククォートは文言の引用にも使うので分けないが、代入で受け取る e2e を見つけられるよう、続く空白を残す。
-split_simple_commands_unquoted() {
+# 引用符と heredoc の中の文言（`npx e2e` など）をコマンドと誤検出しないよう、シェルの入れ子をたどって
+# 単純コマンドごとに 1 行で出力する。サブシェルとコマンド置換の前後には、( と ) だけの行を出力する。
+# 呼び出し元が単語に分けて読めるよう、引用した空白と > ( ) は . に、リダイレクトは > で始まる 1 語に置き換える。
+split_simple_commands() {
   # macOS の awk は、UTF-8 のロケールでも substr で 1 バイトずつ切り出し、それを正規表現と比べると異常終了する。
   LC_ALL=C awk '
-    function quoted(ch) { return ch ~ /[ \t>]/ && !index(buf, "`") ? "." : ch }
-    BEGIN { q = ""; hd = ""; hd_strip = 0; buf = ""; nest = 0 }
+    # 開いている引用符や括弧を、閉じる文字で kind に積む。1 文字で閉じない $\047 \047 と heredoc の本文は、2 文字で表す。
+    function flush() {
+      if (buf == "") return
+      print buf
+      # case の中の ) は、( を閉じない。
+      if (buf ~ /^[ \t]*esac([ \t]|$)/) cases[top]--
+      else if (buf ~ /^[ \t]*((if|then|elif|else|while|until|do|time|!|[{])[ \t]+)*case[ \t]/) cases[top]++
+      buf = ""
+    }
+    function enter(closer) { kind[++top] = closer }
+    function enter_commands(closer, rest) {
+      print "("
+      enter(closer)
+      outer[top] = rest
+      # 計算式の << は heredoc ではない。
+      arithmetic[top] = closer == ")" && substr(line, i + 1, 1) == "("
+      buf = ""
+    }
+    function leave_commands() {
+      flush()
+      if (kind[top] == ")" && cases[top] > 0) return
+      print ")"
+      buf = outer[top--]
+    }
+    function add_quoted(ch) { buf = buf (ch ~ /[ \t>()]/ ? "." : ch) }
+    function skip(chars) { while (substr(line, i + 1, 1) ~ chars) i++ }
+    # コマンド置換と ${ } は、二重引用符や heredoc の中でも解釈される。
+    function enter_expansion(ch) {
+      if (ch == "$" && substr(line, i + 1, 1) == "{") {
+        i++
+        enter("}")
+        return 1
+      }
+      if (ch == "$" && substr(line, i + 1, 1) == "(") { i++; ch = ")" }
+      else if (ch != "`") return 0
+      enter_commands(ch, buf ".")
+      return 1
+    }
+    function read_heredoc_delimiter(    ch, quote) {
+      i += 2
+      heredocs++
+      strip[heredocs] = substr(line, i, 1) == "-"
+      if (strip[heredocs]) i++
+      while (substr(line, i, 1) ~ /[ \t]/) i++
+      delimiter[heredocs] = ""
+      literal[heredocs] = 0
+      for (; i <= len; i++) {
+        ch = substr(line, i, 1)
+        if (quote == "" && ch ~ /[ \t;&|()<>`]/) break
+        if (ch == quote) { quote = ""; continue }
+        if (quote == "" && ch ~ /["\047\\]/) {
+          literal[heredocs] = 1
+          if (ch != "\\") { quote = ch; continue }
+          ch = substr(line, ++i, 1)
+        }
+        delimiter[heredocs] = delimiter[heredocs] ch
+      }
+      i--
+    }
+    function enter_heredoc() {
+      if (started < heredocs) { enter("<<"); body[top] = ++started }
+    }
     {
       line = $0
       # Windows の jq.exe は改行を CRLF で出力する。
       sub(/\r$/, "", line)
-      if (hd != "") {
-        check = line
-        if (hd_strip) sub(/^\t+/, "", check)
-        if (check == hd) { hd = ""; hd_strip = 0 }
-        next
+      if (kind[top] == "<<") {
+        if (strip[body[top]]) sub(/^\t+/, "", line)
+        closer = delimiter[body[top]]
+        # bash は、$( ) の中では終端の直後の ) も受け付ける。
+        if (line == closer || kind[top - 1] == ")" && index(line, closer ")") == 1) {
+          line = substr(line, length(closer) + 1)
+          top--
+        } else if (literal[body[top]]) next
       }
       len = length(line)
+      continued = 0
       for (i = 1; i <= len; i++) {
         ch = substr(line, i, 1)
-        if (q == "") {
-          if (ch == "\\" && i < len) {
-            buf = buf quoted(substr(line, i + 1, 1))
-            i++
-          } else if (ch == "\047" || ch == "\"") {
-            q = ch
-          } else if (ch == "#" && (buf == "" || substr(buf, length(buf), 1) ~ /[ \t]/)) {
-            break
-          } else if (ch == "<" && substr(line, i, 2) == "<<" && substr(line, i, 3) != "<<<") {
-            j = i + 2
-            strip = 0
-            if (substr(line, j, 1) == "-") { strip = 1; j++ }
-            while (j <= len && substr(line, j, 1) ~ /[ \t]/) j++
-            delim = ""
-            dq = ""
-            while (j <= len) {
-              dc = substr(line, j, 1)
-              if (dq == "") {
-                if (dc ~ /[ \t;&|()<>]/) break
-                if (dc == "\047" || dc == "\"") { dq = dc }
-                else if (dc == "\\" && j < len) { delim = delim substr(line, j + 1, 1); j++ }
-                else { delim = delim dc }
-              } else if (dc == dq) {
-                dq = ""
-              } else {
-                delim = delim dc
-              }
-              j++
-            }
-            if (delim != "" && hd == "") { hd = delim; hd_strip = strip }
-            i = j - 1
-          } else if (ch ~ /[<>]/ || (ch == "&" && substr(line, i + 1, 1) == ">")) {
-            sub(/(^|[ \t])([0-9]+|[{][A-Za-z0-9_]+[}])$/, "", buf)
+        in_commands = kind[top] == "" || kind[top] ~ /[)`]/
+        if (ch == "\\" && kind[top] != "\047") {
+          if (i == len) { continued = 1; break }
+          ch = substr(line, ++i, 1)
+          if (kind[top] != "<<") add_quoted(ch)
+        } else if (ch == kind[top]) {
+          if (in_commands) leave_commands(); else top--
+        } else if (kind[top] == "\047" || kind[top] == "$\047") {
+          if (ch == "\047") top--; else add_quoted(ch)
+        } else if (enter_expansion(ch)) {
+        } else if (ch == "\"" && kind[top] != "<<") {
+          enter("\"")
+        } else if (ch == "\047" && (in_commands || kind[top] == "}" && kind[top - 1] !~ /["<]/)) {
+          enter(substr(line, i - 1, 1) == "$" ? "$\047" : "\047")
+        } else if (!in_commands) {
+          if (kind[top] != "<<") add_quoted(ch)
+        } else if (ch == "#" && (buf == "" || substr(buf, length(buf), 1) ~ /[ \t]/)) {
+          break
+        } else if (ch ~ /[<>]/ && substr(line, i + 1, 1) == "(") {
+          i++
+          enter_commands(")", buf ".")
+        } else if (ch ~ /[<>]/ || (ch == "&" && substr(line, i + 1, 1) == ">")) {
+          # 引用した数字は、ファイル記述子ではなく引数になる。
+          if (substr(line, i - 1, 1) ~ /[0-9}]/) sub(/(^|[ \t])([0-9]+|[{][A-Za-z0-9_]+[}])$/, " ", buf)
+          if (!arithmetic[top] && substr(line, i, 2) == "<<" && substr(line, i, 3) != "<<<") {
+            read_heredoc_delimiter()
+          } else {
             buf = buf " >"
-            while (substr(line, i + 1, 1) ~ /[<>&|]/) i++
-            while (substr(line, i + 1, 1) ~ /[ \t]/) i++
-          } else if (index(";&|()`", ch) > 0) {
-            if (buf != "") { print buf; buf = "" }
-            if (nest && ch == "(") {
-              depth[nest]++
-            } else if (nest && ch == ")" && depth[nest]-- == 0) {
-              buf = outer[nest--] "."
-              q = "\""
-            }
-          } else {
-            buf = buf ch
+            skip("[<>&|]")
+            skip("[ \t]")
           }
-        } else if (q == "\047") {
-          if (ch == "\047") { q = "" } else { buf = buf quoted(ch) }
-        } else if (q == "\"") {
-          if (ch == "\\" && i < len && index("\"\\$`", substr(line, i + 1, 1)) > 0) {
-            buf = buf substr(line, i + 1, 1)
-            i++
-          } else if (ch == "\"") {
-            q = ""
-          } else if (ch == "$" && substr(line, i, 2) == "$(" && substr(line, i, 3) != "$((") {
-            outer[++nest] = buf
-            depth[nest] = 0
-            buf = ""
-            q = ""
-            i++
-          } else {
-            buf = buf quoted(ch)
-          }
+        } else if (ch == "(") {
+          flush()
+          enter_commands(")", "")
+          if (arithmetic[top - 1]) arithmetic[top] = 1
+        } else if (ch ~ /[;&|)]/) {
+          flush()
+        } else {
+          buf = buf ch
         }
       }
-      if (q == "") {
-        if (buf != "") { print buf; buf = "" }
-      } else {
-        buf = buf quoted(" ")
+      if (continued) next
+      if (kind[top] == "" || kind[top] ~ /[)`]/) {
+        flush()
+        enter_heredoc()
+      } else if (kind[top] != "<<") {
+        buf = buf "."
       }
     }
-    END { if (buf != "") print buf }
+    END { flush() }
   '
 }
 
+scopes=''
 while read -r -a words; do
   # bash 3.2 は set -u のもとで空の配列を未定義とみなす。
   [ "${#words[@]}" -gt 0 ] || continue
+  # サブシェルの中の変更は、外に引き継がれない。
+  case "${words[0]}" in
+    '(') scopes="$e2e_disabled_value$e2e_disabled_exported$dnt_value$dnt_exported$scopes"; continue ;;
+    ')')
+      e2e_disabled_value="${scopes:0:1}" e2e_disabled_exported="${scopes:1:1}"
+      dnt_value="${scopes:2:1}" dnt_exported="${scopes:3:1}" scopes="${scopes:4}"
+      continue
+      ;;
+  esac
   if is_e2e_without_telemetry_opt_out "${words[@]}"; then
     deny 'Blocked: e2e CLI を直接実行するときは E2E_TELEMETRY_DISABLED=1 を付けるか npm run test:e2e / npm run test:e2e:run を使ってください。'
   fi
-done < <(printf '%s\n' "$command_line" | split_simple_commands_unquoted)
+done < <(printf '%s\n' "$command_line" | split_simple_commands)
 
 allow
