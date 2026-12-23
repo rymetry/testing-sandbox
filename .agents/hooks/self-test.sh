@@ -188,6 +188,16 @@ expect_telemetry_both deny 'cat <(npx e2e list)'
 expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 2>/dev/null npx e2e run'
 expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 &>/dev/null npx e2e run'
 expect_telemetry_both allow '>e2e ls'
+expect_telemetry_both deny 'out="$(npx e2e list)"'
+expect_telemetry_both deny 'out="`npx e2e list`"'
+expect_telemetry_both deny 'echo "$(npx e2e list)"'
+expect_telemetry_both deny 'echo "$(echo "$(npx e2e list)")"'
+expect_telemetry_both deny 'X="$(date)" npx e2e run'
+expect_telemetry_both deny $'echo "$((1<<2))"\nnpx e2e run'
+expect_telemetry_both allow 'out="$(E2E_TELEMETRY_DISABLED=1 npx e2e list)"'
+expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 X="$(date)" npx e2e run'
+expect_telemetry_both allow 'echo "$( (date) ) npx e2e run"'
+expect_telemetry_both allow $'git commit -m "$(cat <<\'EOF\'\nnpx e2e run\nEOF\n)"'
 for command in 'npx e2e' $'npx e2e\nls'; do
   REAL_JQ="$(command -v jq)" PATH="$crlf_jq_dir:$PATH" expect_telemetry_both deny "$command"
 done
