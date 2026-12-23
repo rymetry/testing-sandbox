@@ -530,6 +530,51 @@ expect_telemetry_both allow '[[ $LAST == "]]" || e2e == $SUITE ]] && echo browse
 expect_telemetry_both allow '[[ $LAST == \]\] || e2e == $SUITE ]] && echo browser'
 expect_telemetry_both deny '[[ $REF =~ ^(.+)#([0-9]+)$ ]] && npx e2e run'
 expect_telemetry_both deny '[[ $LINE =~ ^(#|$) ]] || npx e2e run'
+expect_telemetry_both allow '[[(-z $CI || $CI == false) && "${SUITE:-e2e}" == e2e ]] && echo browser'
+# 関数の本体は、いつ、どのシェルで実行されるか分からないので、抑止は引き継がず、抑止を消す変更は引き継ぐ。
+for body in '{ CI=1 DO_NOT_TRACK=1; export CI DO_NOT_TRACK; }' '{ export DO_NOT_TRACK=1; }' $'\n{\n  export DO_NOT_TRACK=1\n}' \
+  '{ if :; then export DO_NOT_TRACK=1; fi }' '{ { export DO_NOT_TRACK=1; }; }' '{ export DO_NOT_TRACK=1; { :; }; }' \
+  '{ g() { :; }; export DO_NOT_TRACK=1; }' '{ { case $1 in a) :;; esac; }; export DO_NOT_TRACK=1; }' \
+  '{ if { :; }; then { :; }; elif { :; }; then { :; }; else { :; }; fi; export DO_NOT_TRACK=1; }' \
+  '{ while { :; }; do { break; }; done; until { :; }; do { :; }; done; export DO_NOT_TRACK=1; }' \
+  '{ time { :; }; time -p { :; }; ! { :; }; export DO_NOT_TRACK=1; }' '{ echo }; export DO_NOT_TRACK=1; }' \
+  '{ for x in 1; do export DO_NOT_TRACK=1; done }' '{ case $1 in a) export DO_NOT_TRACK=1;; esac }' \
+  '{ (cd app); export DO_NOT_TRACK=1; }' '( export DO_NOT_TRACK=1 )'; do
+  for name in 'f()' 'f ( )' 'function f' 'function f()'; do
+    expect_telemetry_both deny "$name $body"$'\n(f; echo "$CI")\nnpx e2e guide'
+    expect_telemetry_both allow "$name $body"$'\n(f; echo "$CI")\nDO_NOT_TRACK=1 npx e2e guide'
+  done
+done
+expect_telemetry_both deny 'export DO_NOT_TRACK=1; f() { unset DO_NOT_TRACK; }; f; npx e2e run'
+expect_telemetry_both deny 'export DO_NOT_TRACK=1; f() { g() { unset DO_NOT_TRACK; }; g; }; f; npx e2e run'
+expect_telemetry_both deny 'export DO_NOT_TRACK=1; f() { export DO_NOT_TRACK=${CI:+0}; }; f; npx e2e run'
+expect_telemetry_both allow 'export DO_NOT_TRACK=1; f() { echo "${1:-}"; }; f; npx e2e run'
+expect_telemetry_both allow 'f() { export DO_NOT_TRACK=1; npx e2e "$@"; }; f run'
+expect_telemetry_both allow '{ export DO_NOT_TRACK=1; }; npx e2e run'
+expect_telemetry_both allow 'f() (cd app); { export DO_NOT_TRACK=1; }; npx e2e run'
+expect_telemetry_both allow 'f() { :; }; { export DO_NOT_TRACK=1; }; npx e2e run'
+expect_telemetry_both deny 'f() { npx e2e run; }; f'
+expect_telemetry_both deny 'function f { npx e2e run; }; f'
+expect_telemetry_both deny '(f() { :; }; export DO_NOT_TRACK=1); npx e2e run'
+expect_telemetry_both deny '(f ( ) { :; }; export DO_NOT_TRACK=1); npx e2e run'
+expect_telemetry_both allow 'e2e() { npm run test:e2e:run -- "$@"; }'
+expect_telemetry_both allow $'e2e () {\n  npm run test:e2e:run -- "$@"\n}'
+expect_telemetry_both allow 'args=(); { export DO_NOT_TRACK=1; }; npx e2e run'
+# 拡張パターンの ( ) と | は、コマンドを区切らない。
+for mark in '?' '*' '+' '@' '!'; do
+  expect_telemetry_both allow "ls tests/$mark(unit|e2e)/*.ts"
+  expect_telemetry_both allow "ls tests $mark(unit|e2e|*.@(js|ts)|npx e2e)"
+  expect_telemetry_both deny "ls tests/$mark(unit|e2e)|npx e2e run"
+  expect_telemetry_both deny "ls tests/$mark(unit|\$(npx e2e list))"
+  expect_telemetry_both deny "ls tests/$mark(unit|e2e) && npx e2e run"
+done
+expect_telemetry_both deny 'if !(npx e2e run); then echo failed; fi'
+expect_telemetry_both deny '!(true && npx e2e run)'
+expect_telemetry_both allow 'case $1 in @(unit|e2e)) echo tests ;; esac'
+expect_telemetry_both deny 'case $1 in @(unit|e2e)) npx e2e run ;; esac'
+expect_telemetry_both allow 'case $1 in !(e2e)) echo unit ;; (!(unit)) echo e2e ;; esac'
+expect_telemetry_both deny 'case $1 in !(e2e)) npx e2e run ;; esac'
+expect_telemetry_both deny 'echo $((2*(1<<3)))|npx e2e run'
 expect_telemetry_both allow 'echo ${CI:+Build } #42; npx e2e run'
 expect_telemetry_both allow 'npx "prettier${CI:+@3}" tests/e2e'
 expect_telemetry_both allow 'npx --cache "${CI:+/tmp/cache}" prettier tests/e2e'
