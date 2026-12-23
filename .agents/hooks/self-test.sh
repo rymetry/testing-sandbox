@@ -190,6 +190,8 @@ expect_telemetry_both deny '&>/dev/null npx e2e run'
 expect_telemetry_both deny '<in npx e2e run'
 expect_telemetry_both deny '>|out.log npx e2e run'
 expect_telemetry_both deny '{log}>out.log npx e2e run'
+expect_telemetry_both deny 'npx {Log_1}>out.log e2e run'
+expect_telemetry_both deny $'npx\t10>out.log e2e run'
 expect_telemetry_both deny 'npx 2>/dev/null e2e run'
 expect_telemetry_both deny $'cat <<<word\nnpx e2e run'
 expect_telemetry_both deny 'cat <(npx e2e list)'
@@ -230,15 +232,17 @@ expect_telemetry_both deny 'for i in 1 2; do npx e2e run | tee e2e.log; done'
 expect_telemetry_both deny 'x=`case $a in 1) echo 2 ;; esac`; (npx e2e run | tee e2e.log)'
 expect_telemetry_both allow 'case $layer in "e2e"|browser) npm run test:e2e ;; esac'
 expect_telemetry_both allow 'case $layer in(e2e|browser) npm run test:e2e ;; esac'
+expect_telemetry_both allow 'case ${layer:-} in unit|e2e) npm test ;; esac'
 expect_telemetry_both allow 'case $layer in unit|e2e) npm test ;& ui|e2e) npm run lint ;; esac'
 expect_telemetry_both allow $'case\t$layer\tin\t(\tunit\t|\te2e\t)\tnpm\ttest\t;;\n\tesac'
 case_e2e='case $layer in unit|e2e) npm test ;; esac'
 expect_telemetry_both allow "if $case_e2e; then $case_e2e; elif $case_e2e; then :; else $case_e2e; fi"
 expect_telemetry_both allow "while $case_e2e; do $case_e2e; done; until ! $case_e2e; do { $case_e2e; }; done; time $case_e2e; time -p $case_e2e"
+expect_telemetry_both allow $'\t\ttime\t\t-p\t\t'"$case_e2e"
 for separator in ';' '|' '&' '</dev/null;' '>/dev/null;'; do
   expect_telemetry_both deny "case \$a in 1) :;; esac$separator npx e2e run | tee e2e.log"
 done
-expect_telemetry_both deny $'case $a in\n\t1) :;;\n\tesac\nnpx e2e run | tee e2e.log'
+expect_telemetry_both deny $'case $a in\n\t1) :;;\n\t\tesac\nnpx e2e run | tee e2e.log'
 expect_telemetry_both deny 'function f { case $1 in e2e) npx e2e run ;; esac; }; f e2e'
 expect_telemetry_both deny $'export DO_NOT_TRACK=1\n(\n  unset DO_NOT_TRACK\n  case $OSTYPE # OS\n\n  in\n    darwin*) npx e2e run ;;\n  esac\n)'
 expect_telemetry_both allow 'echo "$(for ((;;)); do break; done) && npx e2e run"'
@@ -309,6 +313,16 @@ expect_telemetry_both deny 'npx ${use_ci_1+--no-install} e2e run'
 expect_telemetry_both deny 'echo ${HOME}; npx e2e run'
 expect_telemetry_both deny ': ${LAYER:-unit}; REPORTER="list json" npx e2e run'
 expect_telemetry_both deny 'npx "${CI:+--no-install}" e2e run'
+expect_telemetry_both deny 'npx ${E2E_FLAGS:=--yes} e2e run'
+expect_telemetry_both deny '${NPX:=npx} e2e run'
+expect_telemetry_both deny $'${NICE:-env\t-v} npx e2e run'
+expect_telemetry_both deny 'npx ${WEB:+e2e-web} install chromium'
+expect_telemetry_both deny 'npx ${E2E_FLAGS:-} e2e run'
+for empty in '""' "''" "\$''" '"${ROOT:-}"' "\"\${ROOT:-''}\""; do
+  expect_telemetry_both deny "npx --prefix $empty e2e run"
+done
+expect_telemetry_both allow 'export DO_NOT_TRACK=1; npx ${E2E_FLAGS:-$(echo --yes)} e2e run'
+expect_telemetry_both allow ': "${OUT:=$(env "DO_NOT_TRACK=1" npx e2e list)}"'
 expect_telemetry_both deny '${E2E_BIN:-node_modules/.bin/e2e} run'
 expect_telemetry_both deny '"${ROOT:+$ROOT/}node_modules/.bin/e2e" run'
 expect_telemetry_both deny '93/node_modules/.bin/e2e run'
@@ -350,6 +364,9 @@ for launcher in \
   'timeout $(true) 300' \
   'timeout $(true) -k 5 $LIMIT' \
   'timeout ${CI:+--foreground} -k 5 $LIMIT' \
+  'timeout $(true) -k5 $LIMIT' \
+  'timeout $(true) --kill-after=5 $LIMIT' \
+  'env -C "${ROOT:-}"' \
   'timeout --foreground -k 5 $LIMIT' \
   'timeout --kill-after 5 $LIMIT' \
   'timeout -s KILL $LIMIT' \
@@ -368,10 +385,15 @@ for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
   for value in 1 true True TRUE; do
     expect_telemetry_both allow "$name=$value npx e2e run"
   done
-  for launcher in 'env -iv' 'env -' 'env --ignore-environment' 'env ${CI:+-i}' "env -u $name" "env -vu$name" "env --unset $name" "env --unset=$name" 'exec -c'; do
+  for launcher in 'env -iv' 'env -' 'env --ignore-environment' 'env ${CI:+-i}' 'env $(true)' "env -u $name" "env -vu$name" "env --unset $name" "env --unset=$name" 'exec -c'; do
     expect_telemetry_both deny "export $name=1; $launcher npx e2e run"
   done
   expect_telemetry_both allow "env \${CI:+-i} $name=1 npx e2e run"
+  expect_telemetry_both allow "env \$(true) $name=1 npx e2e run"
+  for optional in "\${CI:+$name=1}" "\"\${EXTRA:-$name=1}\"" "\${EXTRA:-\"$name=1\"}"; do
+    expect_telemetry_both deny "export NODE_ENV=test $optional; npx e2e run"
+    expect_telemetry_both deny "env $optional npx e2e run"
+  done
   expect_telemetry_both deny "export $name=1; unset $name; $name=1; npx e2e run"
   expect_telemetry_both deny "export $name=1; unset $name; export $name; npx e2e run"
 done
