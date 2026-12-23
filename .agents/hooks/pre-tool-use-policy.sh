@@ -47,7 +47,7 @@ dnt_value=0 dnt_exported=0
 
 # 単純コマンド 1 つ分の単語を受け取り、テレメトリ抑止なしで e2e / e2e-web CLI を直接起動するなら 0 を返す。
 is_e2e_without_telemetry_opt_out() {
-  local state=cmd launcher=0 word e2e_disabled dnt
+  local state=cmd launcher='' word e2e_disabled dnt
   local assigned_e2e_disabled="$e2e_disabled_value" assigned_dnt="$dnt_value"
   e2e_disabled=$((e2e_disabled_value & e2e_disabled_exported)) dnt=$((dnt_value & dnt_exported))
   for word in "$@"; do
@@ -67,19 +67,19 @@ is_e2e_without_telemetry_opt_out() {
           [A-Za-z_]*=*) ;;
           export) state=export ;;
           unset) state=unset ;;
-          # command -v は、コマンドの場所を調べるだけ。
-          -v|-V) return 1 ;;
           -i|-) e2e_disabled=0; dnt=0 ;;
           -u|--unset) state=env_unset ;;
           -uE2E_TELEMETRY_DISABLED|--unset=E2E_TELEMETRY_DISABLED) e2e_disabled=0 ;;
           -uDO_NOT_TRACK|--unset=DO_NOT_TRACK) dnt=0 ;;
-          -C|-S|-P|--chdir|--split-string) state=env_opt_val ;;
+          -C|-S|-P|-f|-o|--chdir|--split-string) state=env_opt_val ;;
+          # command -v は、コマンドの場所を調べるだけ。
+          -*[vV]*) [ "$launcher" != command ] || return 1 ;;
           -*) ;;
           # コマンド置換だけの語は、空にも npx にも展開されうる。
           .) ;;
-          timeout|gtimeout) state=timeout ;;
-          env|*/env|command|exec|nohup) launcher=1 ;;
-          time|if|then|elif|else|do|while|until|'!'|'{') ;;
+          timeout|*/timeout|gtimeout|*/gtimeout) state=timeout ;;
+          env|*/env|command|exec|nohup|*/nohup) launcher="$word" ;;
+          time|*/time|if|then|elif|else|do|while|until|'!'|'{') ;;
           npx|*/npx) state=npx ;;
           npm|*/npm) state=npm ;;
           e2e|*/e2e|e2e-web|*/e2e-web)
@@ -164,7 +164,7 @@ is_e2e_without_telemetry_opt_out() {
     esac
   done
   # コマンドのない代入は、シェルの変数を変える。
-  [ "$state" != cmd ] || [ "$launcher" = 1 ] || e2e_disabled_value="$assigned_e2e_disabled" dnt_value="$assigned_dnt"
+  [ "$state" != cmd ] || [ -n "$launcher" ] || e2e_disabled_value="$assigned_e2e_disabled" dnt_value="$assigned_dnt"
   return 1
 }
 
@@ -175,14 +175,16 @@ split_simple_commands() {
   # macOS の awk は、UTF-8 のロケールでも substr で 1 バイトずつ切り出し、それを正規表現と比べると異常終了する。
   LC_ALL=C awk '
     # 開いている引用符や括弧を、閉じる文字で kind に積む。1 文字で閉じない $\047 \047 と heredoc の本文は、2 文字で表す。
-    function ends_case() { return buf ~ /^[ \t]*esac([ \t]|$)/ }
-    function flush() {
-      if (buf == "") return
-      print buf
-      # case の中の ) は、( を閉じない。
-      if (ends_case()) cases[top]--
-      else if (buf ~ /^[ \t]*((if|then|elif|else|while|until|do|time|!|[{])[ \t]+)*case[ \t]/) cases[top]++
-      buf = ""
+    function flush() { if (buf != "") print buf; buf = "" }
+    # case のパターンはコマンドではなく、その ) は ( を閉じない。
+    function track_case() {
+      if (pattern[top]) {
+        if (buf ~ /^[ \t]*esac$/) pattern[top] = 0
+      } else if (substr(buf, length(buf) - 2) ~ /^[ \t]in$/ && \
+          buf ~ /^[ \t]*((if|then|elif|else|while|until|do|time|!|[{])[ \t]+)*case[ \t]+[^ \t]+[ \t]+in$/) {
+        buf = ""
+        pattern[top] = 1
+      }
     }
     function enter(closer) { kind[++top] = closer }
     # 空の引用も 1 つの引数なので、語として残す。
@@ -193,13 +195,13 @@ split_simple_commands() {
       print "("
       enter(closer)
       outer[top] = rest
+      pattern[top] = 0
       # 計算式の << は heredoc ではない。
       arithmetic[top] = closer == ")" && substr(line, i + 1, 1) == "("
       buf = ""
     }
     function leave_commands() {
       flush()
-      if (kind[top] == ")" && cases[top] > 0) return
       print ")"
       buf = outer[top--]
     }
@@ -260,13 +262,14 @@ split_simple_commands() {
       for (i = 1; i <= len; i++) {
         ch = substr(line, i, 1)
         in_commands = kind[top] == "" || kind[top] ~ /[)`]/
+        if (in_commands && ch ~ /[ \t;&|()<>]/) track_case()
         if (ch == "\\" && kind[top] != "\047") {
           if (i == len) { continued = 1; break }
           ch = substr(line, ++i, 1)
           if (kind[top] != "<<") add_quoted(ch)
-        } else if (ch == ")" && in_commands && cases[top] > 0 && !ends_case()) {
-          # case の 2 つ目からのパターン。
+        } else if (in_commands && pattern[top] && (ch ~ /[|)]/ || ch == "(" && buf ~ /^[ \t]*$/)) {
           buf = ""
+          if (ch == ")") pattern[top] = 0
         } else if (ch == kind[top]) {
           if (in_commands) leave_commands(); else top--
         } else if (kind[top] == "\047" || kind[top] == "$\047") {
@@ -299,12 +302,14 @@ split_simple_commands() {
           if (arithmetic[top - 1]) arithmetic[top] = 1
         } else if (ch ~ /[;&|)]/) {
           flush()
+          if (ch == ";" && !arithmetic[top] && substr(line, i + 1, 1) ~ /[;&]/) pattern[top] = 1
         } else {
           buf = buf ch
         }
       }
       if (continued) next
       if (kind[top] == "" || kind[top] ~ /[)`]/) {
+        track_case()
         flush()
         enter_heredoc()
       } else if (kind[top] != "<<") {
