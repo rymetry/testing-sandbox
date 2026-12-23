@@ -227,6 +227,7 @@ expect_telemetry_both deny '(export DO_NOT_TRACK=1); npx e2e run'
 expect_telemetry_both allow '(export DO_NOT_TRACK=1; npx e2e run)'
 expect_telemetry_both deny 'out="$(export DO_NOT_TRACK=1; date)"; npx e2e run'
 expect_telemetry_both allow 'export DO_NOT_TRACK=1; out="$(unset DO_NOT_TRACK; date)"; npx e2e run'
+expect_telemetry_both allow 'export E2E_TELEMETRY_DISABLED=1; (unset E2E_TELEMETRY_DISABLED); npx e2e run'
 expect_telemetry_both deny '(export E2E_TELEMETRY_DISABLED=1; (date)); npx e2e run'
 expect_telemetry_both deny 'export DO_NOT_TRACK=1; DO_NOT_TRACK=0; npx e2e run'
 expect_telemetry_both allow 'DO_NOT_TRACK=1; export DO_NOT_TRACK; npx e2e run'
@@ -237,10 +238,14 @@ expect_telemetry_both allow 'MSG='\''docs: `npm` e2e setup'\'''
 expect_telemetry_both deny 'TITLE='\''check `Save` button'\'' npx e2e run'
 expect_telemetry_both deny 'npx --prefix "2">/dev/null e2e run'
 expect_telemetry_both deny 'npx --cache /tmp/npm-cache e2e run'
+expect_telemetry_both deny 'npx --cache "" e2e run'
 expect_telemetry_both allow 'npx --cache /tmp/e2e prettier --check src'
 expect_telemetry_both deny 'npm --loglevel error exec e2e run'
 expect_telemetry_both deny '/usr/bin/env CI=1 npx e2e run'
 expect_telemetry_both deny 'command -- npx e2e run'
+expect_telemetry_both deny 'export DO_NOT_TRACK=1; env -uDO_NOT_TRACK npx e2e run'
+expect_telemetry_both deny 'DO_NOT_TRACK=$(printenv DO_NOT_TRACK) npx e2e run'
+expect_telemetry_both deny 'DO_NOT_TRACK=${DO_NOT_TRACK:-0} npx e2e run'
 expect_telemetry_both deny 'nohup npx e2e run > e2e.log 2>&1 &'
 expect_telemetry_both deny 'timeout 300 npx e2e run'
 expect_telemetry_both deny 'timeout --foreground -k 5 5m npx e2e run'
@@ -253,6 +258,7 @@ expect_telemetry_both deny $'echo ok # \\\nnpx e2e run'
 expect_telemetry_both deny 'open http://localhost:3000/#top && npx e2e run'
 expect_telemetry_both deny $'echo $(((1<<2)+1))\nnpx e2e run'
 expect_telemetry_both deny $'cat <<EOF\n$(npx e2e list)\nEOF'
+expect_telemetry_both allow $'cat <<EOF\nx\\\nEOF\nnpx e2e run\nEOF'
 expect_telemetry_both allow $'cat <<EOF\nnpx e2e run\n\\$(npx e2e list)\nEOF'
 expect_telemetry_both deny $'cat <<EOF\n<p>it\'s $(date) ${Y:-it\'s} "</p>\nEOF\nnpx e2e run'
 expect_telemetry_both allow $'gh pr create --body "$(cat << \'EOF\'\n`npx e2e run`\nEOF\n)"'
@@ -271,11 +277,12 @@ expect 'json decision works when started from its own directory' "deny $telemetr
 expect 'policy prints nothing when it allows a command' 0 "$(run_policy ls; echo "$?")"
 for command in '["npx","e2e","run"]' '["npx","--prefix",">project","e2e","run"]' \
   '["npx","--prefix","my project","e2e","run"]' \
-  '["bash","-lc","npx e2e run"]' '["/bin/zsh","-l","-c","cd app && npx e2e run"]'; do
+  '["bash","-lc","npx e2e run","_","filter"]' '["/bin/zsh","-l","-c","cd app && npx e2e run"]'; do
   expect "policy blocks e2e given as an array: $command" "2 $telemetry_blocked_reason" \
     "$(result_of bash "$hooks_dir/pre-tool-use-policy.sh" <<< "{\"tool_input\":{\"command\":$command}}")"
 done
-for command in '["env","E2E_TELEMETRY_DISABLED=1","npx","e2e","run"]' '["git","commit","-m","a; npx e2e run"]' '["ls"]'; do
+for command in '["env","E2E_TELEMETRY_DISABLED=1","npx","e2e","run"]' '["git","commit","-m","a; npx e2e run"]' \
+  '["bash","-lc","echo \"$1\"","_","npx e2e run"]' '["ls"]'; do
   expect "policy allows a command given as an array: $command" "$allowed" \
     "$(result_of bash "$hooks_dir/pre-tool-use-policy.sh" <<< "{\"tool_input\":{\"command\":$command}}")"
 done
