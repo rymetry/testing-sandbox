@@ -106,9 +106,12 @@ is_e2e_without_telemetry_opt_out() {
           [A-Za-z_]*=*) ;;
           export) state=export ;;
           unset) state=unset ;;
-          -*) [ -n "$launcher" ] && read_launcher_option "$word" || return 1 ;;
-          # $( ) だけの語は、空にも、オプションにも、npx にも展開されうる。
-          '$') ;;
+          -*)
+            [ "$launcher" != timeout ] || state=timeout
+            [ -n "$launcher" ] && read_launcher_option "$word" || return 1
+            ;;
+          # $( ) だけの語は、空にも、オプションにも、npx にも展開されうる。env では、-i かもしれない。
+          '$') [ "$launcher" != env ] || e2e_disabled=0 dnt=0 ;;
           env|*/env|command|exec|nohup|*/nohup|time|*/time) launcher="${word##*/}" ;;
           timeout|*/timeout|gtimeout|*/gtimeout) state=timeout launcher=timeout ;;
           if|then|elif|else|do|while|until|'!'|'{') ;;
@@ -189,7 +192,7 @@ split_simple_commands() {
     # 開いている引用符や括弧を、閉じる文字で kind に積む。1 文字で閉じない $\047 \047 と heredoc の本文は、2 文字で表す。
     BEGIN {
       top = 0
-      case_word = "^[ \t]*((if|then|elif|else|while|until|do|time([ \t]+-p)?|!|[{])[ \t]+)*case[ \t]+[^ \t]+"
+      case_word = "^[ \t]*((if|then|elif|else|while|until|do|time([ \t]+-p)?|!|[{])[ \t]+)*case[ \t]"
     }
     function flush(    without) {
       # 配列の要素は、コマンドではない。
@@ -206,21 +209,25 @@ split_simple_commands() {
     function track_case() {
       if (pattern[top]) {
         if (buf ~ /^[ \t]*esac$/) pattern[top] = 0
-      } else if (substr(buf, length(buf) - 2) ~ /^[ \t]in$/ && buf ~ (case_word "[ \t]+in$")) {
+      } else if (substr(buf, length(buf) - 2) ~ /^[ \t]in$/ && buf ~ case_word) {
         buf = ""
         pattern[top] = 1
       }
     }
-    function enter(closer) { kind[++top] = closer; unquoted[top] = optional[top] = 0 }
+    function enter(closer) {
+      kind[++top] = closer
+      replaced[top] = replaced[top - 1]
+      unquoted[top] = 0
+      optional[top] = 0
+    }
     function starts_word() { return buf == "" || substr(buf, length(buf), 1) ~ /[ \t]/ }
     # 空の引用も 1 つの引数なので、語として残す。
-    function enter_quote(closer) {
-      if (substr(line, i + 1, 1) == ch) { i++; buf = buf "." } else enter(closer)
-    }
+    function leave_quote() { if (starts_word()) buf = buf "."; top-- }
     function enter_commands(closer, rest) {
       print "("
       enter(closer)
       outer[top] = rest
+      replaced[top] = 0
       pattern[top] = 0
       array[top] = 0
       # 計算式の << は heredoc ではない。
@@ -232,7 +239,12 @@ split_simple_commands() {
       print ")"
       buf = outer[top--]
     }
-    function add_quoted(ch) { buf = buf (ch ~ /[ \t>()]/ ? "." : ch) }
+    function add_quoted(ch) {
+      if (ch ~ /[ \t>()]/ && !(unquoted[top] && ch ~ /[ \t]/)) ch = "."
+      # 展開した値は確かではないので、その中の代入は抑止と認めない。
+      else if (ch == "=" && replaced[top]) ch = "=$"
+      buf = buf ch
+    }
     function skip(chars) { while (substr(line, i + 1, 1) ~ chars) i++ }
     # コマンド置換と ${ } は、二重引用符や heredoc の中でも解釈される。
     function enter_expansion(ch) {
@@ -244,6 +256,7 @@ split_simple_commands() {
           i += length(name) + 2
           splits = in_commands || unquoted[top]
           enter("}")
+          replaced[top] = 1
           unquoted[top] = splits
           optional[top] = substr(line, i, 1) == "+"
           if (optional[top]) buf = buf "\001"
@@ -309,17 +322,17 @@ split_simple_commands() {
           if (ch == ")") pattern[top] = 0
         } else if (ch == kind[top]) {
           if (in_commands) leave_commands()
+          else if (ch != "}") leave_quote()
           else if (optional[top--]) buf = buf "\002"
         } else if (kind[top] == "\047" || kind[top] == "$\047") {
-          if (ch == "\047") top--; else add_quoted(ch)
+          if (ch == "\047") leave_quote(); else add_quoted(ch)
         } else if (enter_expansion(ch)) {
         } else if (ch == "\"" && kind[top] != "<<") {
-          enter_quote("\"")
+          enter("\"")
         } else if (ch == "\047" && (in_commands || kind[top] == "}" && kind[top - 1] !~ /["<]/)) {
-          enter_quote(substr(line, i - 1, 1) == "$" ? "$\047" : "\047")
+          enter(substr(line, i - 1, 1) == "$" ? "$\047" : "\047")
         } else if (!in_commands) {
-          if (unquoted[top]) buf = buf ch
-          else if (kind[top] != "<<") add_quoted(ch)
+          if (kind[top] != "<<") add_quoted(ch)
         } else if (ch == "#" && starts_word()) {
           break
         } else if (ch ~ /[<>]/ && substr(line, i + 1, 1) == "(") {
@@ -352,7 +365,7 @@ split_simple_commands() {
       if (kind[top] == "" || kind[top] ~ /[)`]/) {
         track_case()
         # case の in は、次の行にも書ける。
-        if (buf ~ (case_word "[ \t]*$")) buf = buf " "; else flush()
+        if (buf ~ case_word) buf = buf " "; else flush()
         enter_heredoc()
       } else if (kind[top] != "<<") {
         buf = buf "."
