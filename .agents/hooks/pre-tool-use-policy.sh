@@ -93,10 +93,13 @@ is_e2e_without_telemetry_opt_out() {
     # リダイレクトはコマンドのどこにでも書ける。
     case "$word" in '>'*) continue ;; esac
     if [ "$state" = launcher_opts ]; then
-      case "$word" in -*) read_launcher_option "$word" || return 1; continue ;; esac
+      case "$launcher $word" in
+        *' -'*) read_launcher_option "$word" || return 1; continue ;;
+        # timeout は、制限時間の次に実行するコマンドを書く。
+        'timeout '*) state=cmd; continue ;;
+        *' $') continue ;;
+      esac
       state=cmd
-      # timeout は、制限時間の次に実行するコマンドを書く。
-      [ "$launcher" != timeout ] || continue
     fi
     case "$state" in
       cmd)
@@ -112,13 +115,15 @@ is_e2e_without_telemetry_opt_out() {
           [A-Za-z_]*=*) ;;
           export) state=export ;;
           unset) state=unset ;;
-          # コマンド置換だけの語は、空にも npx にも展開されうる。
-          .) ;;
+          # $( ) だけの語と ${名前:+値} は、空にも、オプションにも、npx にも展開されうる。
+          '$'|'$'*:+*) ;;
+          # timeout のオプションがコマンド置換だけなら、その次が制限時間。
+          [0-9]*) [ "$launcher" = timeout ] || return 1 ;;
           env|*/env|command|exec|nohup|*/nohup|time|*/time|timeout|*/timeout) state=launcher_opts launcher="${word##*/}" ;;
           gtimeout|*/gtimeout) state=launcher_opts launcher=timeout ;;
           if|then|elif|else|do|while|until|'!'|'{') ;;
           npx|*/npx) state=npx ;;
-          npm|*/npm) state=npm ;;
+          npm|*/npm) state=npm launcher=npm ;;
           e2e|*/e2e|e2e-web|*/e2e-web)
             [ "$e2e_disabled" = 0 ] && [ "$dnt" = 0 ] && return 0
             return 1
@@ -151,16 +156,19 @@ is_e2e_without_telemetry_opt_out() {
       npm)
         case "$word" in
           --prefix|-C|--userconfig|--cache|--loglevel|--registry|--workspace|-w) state=npm_opt_val ;;
-          -*) ;;
+          -*|'$'|'$'*:+*) ;;
           exec|x) state=npx ;;
           *) return 1 ;;
         esac
         ;;
       npm_opt_val) state=npm ;;
       npx)
+        case "$word" in -c=*|--call=*) word="${word#*=}" ;; esac
         case "$word" in
-          -p|--package|--prefix|-C|--userconfig|--cache|--loglevel|--registry|--workspace|-w) state=npx_opt_val ;;
-          -*) ;;
+          # npm exec の -p は --parseable で、値を取らない。
+          -p) [ "$launcher" = npm ] || state=npx_opt_val ;;
+          --package|--prefix|-C|--userconfig|--cache|--loglevel|--registry|--workspace|-w) state=npx_opt_val ;;
+          -*|'$'|'$'*:+*) ;;
           e2e|*/e2e|e2e-web|*/e2e-web|e2e@*|@e2e-dev/web|@e2e-dev/web@*)
             [ "$e2e_disabled" = 0 ] && [ "$dnt" = 0 ] && return 0
             return 1
@@ -178,16 +186,17 @@ is_e2e_without_telemetry_opt_out() {
 
 # 引用符と heredoc の中の文言（`npx e2e` など）をコマンドと誤検出しないよう、シェルの入れ子をたどって
 # 単純コマンドごとに 1 行で出力する。サブシェルとコマンド置換の前後には、( と ) だけの行を出力する。
-# 呼び出し元が単語に分けて読めるよう、引用した空白と > ( ) は . に、リダイレクトは > で始まる 1 語に置き換える。
+# 呼び出し元が単語に分けて読めるよう、引用した空白と > ( ) は . に、$( ) は $ に、リダイレクトは > で始まる 1 語に置き換える。
 split_simple_commands() {
   # macOS の awk は、UTF-8 のロケールでも substr で 1 バイトずつ切り出し、それを正規表現と比べると異常終了する。
   LC_ALL=C awk '
     # 開いている引用符や括弧を、閉じる文字で kind に積む。1 文字で閉じない $\047 \047 と heredoc の本文は、2 文字で表す。
     BEGIN {
       top = 0
-      case_word = "^[ \t]*((if|then|elif|else|while|until|do|time|!|[{])[ \t]+)*case[ \t]+[^ \t]+"
+      case_word = "^[ \t]*((if|then|elif|else|while|until|do|time([ \t]+-p)?|!|[{])[ \t]+)*case[ \t]+[^ \t]+"
     }
-    function flush() { if (buf != "") print buf; buf = "" }
+    # 配列の要素は、コマンドではない。
+    function flush() { if (buf != "" && !array[top]) print buf; buf = "" }
     # case のパターンはコマンドではなく、その ) は ( を閉じない。
     function track_case() {
       if (pattern[top]) {
@@ -206,7 +215,7 @@ split_simple_commands() {
       print "("
       enter(closer)
       outer[top] = rest
-      pattern[top] = 0
+      pattern[top] = array[top] = 0
       # 計算式の << は heredoc ではない。
       arithmetic[top] = closer == ")" && substr(line, i + 1, 1) == "("
       buf = ""
@@ -222,13 +231,13 @@ split_simple_commands() {
     function enter_expansion(ch) {
       if (ch == "$" && substr(line, i + 1, 1) == "{") {
         i++
-        buf = buf "."
+        buf = buf "$"
         enter("}")
         return 1
       }
       if (ch == "$" && substr(line, i + 1, 1) == "(") { i++; ch = ")" }
       else if (ch != "`") return 0
-      enter_commands(ch, buf ".")
+      enter_commands(ch, buf "$")
       return 1
     }
     function read_heredoc_delimiter(    ch, quote) {
@@ -306,8 +315,10 @@ split_simple_commands() {
             skip("[ \t]")
           }
         } else if (ch == "(") {
+          is_array = buf ~ /=$/
           flush()
           enter_commands(")", "")
+          array[top] = is_array
           if (arithmetic[top - 1]) arithmetic[top] = 1
         } else if (ch ~ /[;&|)]/) {
           flush()
