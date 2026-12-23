@@ -206,6 +206,8 @@ expect 'stop-verify warns if jq cannot read the retry flag' \
   "0|{\"systemMessage\":\"$unresolved jq で Stop の入力を確認できませんでした。\"}|" \
   "$(PATH="$broken_jq_dir:$PATH" run_stop "$next_stop")"
 
+expect 'stop-verify ignores GIT_LITERAL_PATHSPECS' "2||$unresolved" "$(GIT_LITERAL_PATHSPECS=1 run_stop "$first_stop")"
+
 printf 'resolved\n' > "$repository/file.txt"
 expect 'stop-verify blocks staged markers' "2||$unresolved" "$(run_stop "$first_stop")"
 git -C "$repository" add file.txt
@@ -275,7 +277,37 @@ expect 'stop-verify blocks markers if the session is in a subfolder' "2||$unreso
 stop_again_in_worktree="$(stop_in "$worktree" true)"
 expect 'stop-verify reports markers in the worktree on retry' "0|{\"systemMessage\":\"$unresolved\"}|" \
   "$(run_stop "$stop_again_in_worktree")"
-git -C "$worktree" checkout -q -- file.txt
+
+crlf_jq_dir="$sandbox/crlf-jq"
+mkdir "$crlf_jq_dir"
+cat > "$crlf_jq_dir/jq" <<'EOF'
+#!/bin/sh
+# Windows の jq.exe と同じく、改行を CRLF で出力する。元の jq が CRLF を出す環境でも、CR を重ねない。
+"$REAL_JQ" "$@" | awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }'
+EOF
+chmod +x "$crlf_jq_dir/jq"
+expect 'stop-verify reads the session folder if jq writes CRLF' "2||$unresolved" \
+  "$(REAL_JQ="$(command -v jq)" PATH="$crlf_jq_dir:$PATH" run_stop "$stop_in_worktree")"
+
+# 別のリポジトリを指す変数が残っていても、作業フォルダーのリポジトリを検査すること。
+other="$sandbox/other"
+git init -q "$other"
+printf 'resolved\n' > "$other/file.txt"
+git -C "$other" add file.txt
+expect_ignored() {
+  local location="$1" variable
+  shift
+  for variable in "$@"; do
+    expect "stop-verify ignores ${variable%%=*} for markers in the $location" "2||$unresolved" \
+      "$(export "${variable%%=*}=$other/${variable#*=}"; run_stop "$stop_in_subfolder")"
+  done
+}
+# 見逃すマーカーの場所は、変数によって違う。
+expect_ignored file GIT_DIR=.git GIT_WORK_TREE=
+git -C "$worktree" add file.txt
+printf 'resolved\n' > "$worktree/file.txt"
+expect_ignored stage GIT_DIR=.git GIT_COMMON_DIR=.git GIT_INDEX_FILE=.git/index GIT_OBJECT_DIRECTORY=.git/objects
+git -C "$worktree" checkout -q HEAD -- file.txt
 printf '<<<<<<< HEAD\n' > "$repository/file.txt"
 expect 'stop-verify ignores markers outside the worktree of the session' '0||' "$(run_stop "$stop_in_worktree")"
 missing_folder='コンフリクトマーカーの検査に失敗しました。セッションの作業フォルダーを開けません。'
@@ -284,6 +316,11 @@ expect 'stop-verify reports a missing session folder' "2||$missing_folder" "$(ru
 stop_again_in_missing="$(stop_in "$sandbox/missing" true)"
 expect 'stop-verify reports a missing session folder on retry' "0|{\"systemMessage\":\"$missing_folder\"}|" \
   "$(run_stop "$stop_again_in_missing")"
+# CR を除いた名前の別のフォルダーと取り違えないこと。Windows では CR を含む名前を作れないので、作らずに確かめる。
+mkdir "$sandbox/crname"
+stop_in_cr="$(stop_in "$sandbox/"$'cr\rname' false)"
+expect 'stop-verify keeps CR in the session folder if jq writes CRLF' "2||$missing_folder" \
+  "$(REAL_JQ="$(command -v jq)" PATH="$crlf_jq_dir:$PATH" run_stop "$stop_in_cr")"
 git -C "$repository" checkout -q -- file.txt
 expect 'stop-verify warns if jq cannot read the session folder' \
   '0|{"systemMessage":"jq で Stop の入力を確認できませんでした。"}|' \

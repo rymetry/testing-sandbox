@@ -8,17 +8,24 @@ message=''
 active=false
 folder=''
 if [ ! -t 0 ]; then
-  if input="$(jq -rs '.[0] | "\(.cwd // "")\n\(.stop_hook_active // false)"' 2>/dev/null)"; then
-    folder="${input%$'\n'*}" active="${input##*$'\n'}"
+  if input="$(jq -rs '.[0] | "\(.cwd // "")\t\(.stop_hook_active // false)"' 2>/dev/null)"; then
+    # Windows の jq.exe は改行を CRLF で出力する。
+    input="${input%$'\r'}"
+    folder="${input%$'\t'*}" active="${input##*$'\t'}"
   else
     active=unknown
   fi
 fi
 
 # ワークツリーのセッションでも、hook は元のリポジトリで起動されることがある。
-if [ -n "$folder" ] && ! cd "$folder" 2>/dev/null; then
-  message='コンフリクトマーカーの検査に失敗しました。セッションの作業フォルダーを開けません。'
+if [ -n "$folder" ]; then
+  # 元のリポジトリを指す変数が残ると、移動しても元のリポジトリを検査する。
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+  cd "$folder" 2>/dev/null ||
+    message='コンフリクトマーカーの検査に失敗しました。セッションの作業フォルダーを開けません。'
 fi
+# 残ると :(top) を文字どおりのパスとして扱い、何も検査しない。
+unset GIT_LITERAL_PATHSPECS
 # submodule.recurse が有効だと、git grep は --untracked を受け付けない。
 for source in --untracked --cached; do
   [ -z "$message" ] || break
