@@ -48,7 +48,7 @@ json_payload() {
 
 # 判定と理由を 1 行で返す。hook が 0 以外で終わったら、その終了コードも返す。
 decision_of() {
-  bash "$1" | jq -r '"\(.decision) \(.reason // "")"' | tr -d '\r' || echo "exit $?"
+  bash "$1" | jq -r '"\(.decision) \(.reason // "")"' | awk '{ sub(/\r$/, ""); print }' || echo "exit $?"
 }
 
 allowed='0 '
@@ -162,7 +162,8 @@ expect_telemetry_both allow 'export E2E_TELEMETRY_DISABLED=1 && npx e2e run'
 expect_telemetry_both allow 'export E2E_TELEMETRY_DISABLED=1 && DO_NOT_TRACK=0 npx e2e list'
 expect_telemetry_both allow 'npm run test:e2e'
 expect_telemetry_both allow 'npm run test:e2e:run -- tests/e2e/todos.e2e.ts:25 --action-timeout 5000 --retries 0'
-expect_telemetry_both allow 'git commit -m "docs: `npx e2e run` の制約を追加"'
+expect_telemetry_both allow "git commit -m 'docs: \`npx e2e run\` の制約を追加'"
+expect_telemetry_both deny 'git commit -m "docs: `npx e2e run` の制約を追加"'
 expect_telemetry_both allow $'git commit -m "line 1\nnpx e2e run\nline 3"'
 expect_telemetry_both allow $'cat <<\'EOF\'\nnpx e2e run tests/e2e/todos.e2e.ts:25\nEOF'
 expect_telemetry_both allow 'rg "npx e2e" AGENTS.md'
@@ -206,6 +207,53 @@ expect_telemetry_both allow 'out="$(E2E_TELEMETRY_DISABLED=1 npx e2e list)"'
 expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 X="$(date)" npx e2e run'
 expect_telemetry_both allow 'echo "$( (date) ) npx e2e run"'
 expect_telemetry_both allow $'git commit -m "$(cat <<\'EOF\'\nnpx e2e run\nEOF\n)"'
+expect_telemetry_both deny 'REPORT=$(pwd)/report npx e2e run'
+expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 REPORT=$(date +%s) npx e2e run'
+expect_telemetry_both allow 'out="`E2E_TELEMETRY_DISABLED=1 npx e2e list`"'
+expect_telemetry_both deny 'out="$(case a in a) npx e2e list ;; esac)"'
+expect_telemetry_both allow 'echo "$(case a in (a) :;; esac) && npx e2e run"'
+expect_telemetry_both deny 'case ")" in ")") npx e2e run ;; esac'
+expect_telemetry_both deny 'npx --prefix $(pwd) e2e run'
+expect_telemetry_both deny 'npx e2e run tests/@(a|b).e2e.ts'
+expect_telemetry_both deny 'X=${Y:-a b} npx e2e run'
+expect_telemetry_both deny 'X=${Y%'\''}'\''} npx e2e run'
+expect_telemetry_both deny 'X="${Y:-'\''$(npx e2e list)'\''}"'
+expect_telemetry_both deny '$(command -v npx) e2e run'
+expect_telemetry_both deny $'echo $\'it\\\'s\' && npx e2e run'
+expect_telemetry_both deny 'npx e2e run < <(date) 2> >(cat)'
+expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 npx e2e run < <(date) 2> >(cat)'
+expect_telemetry_both allow 'grep -f <(date) e2e README.md'
+expect_telemetry_both deny '(export DO_NOT_TRACK=1); npx e2e run'
+expect_telemetry_both allow '(export DO_NOT_TRACK=1; npx e2e run)'
+expect_telemetry_both deny 'out="$(export DO_NOT_TRACK=1; date)"; npx e2e run'
+expect_telemetry_both allow 'export DO_NOT_TRACK=1; out="$(unset DO_NOT_TRACK; date)"; npx e2e run'
+expect_telemetry_both deny '(export E2E_TELEMETRY_DISABLED=1; (date)); npx e2e run'
+expect_telemetry_both deny 'export DO_NOT_TRACK=1; DO_NOT_TRACK=0; npx e2e run'
+expect_telemetry_both allow 'DO_NOT_TRACK=1; export DO_NOT_TRACK; npx e2e run'
+expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1; export E2E_TELEMETRY_DISABLED; npx e2e run'
+expect_telemetry_both deny 'DO_NOT_TRACK=1; npx e2e run'
+expect_telemetry_both deny 'E2E_TELEMETRY_DISABLED=1; npx e2e run'
+expect_telemetry_both allow 'MSG='\''docs: `npm` e2e setup'\'''
+expect_telemetry_both deny 'TITLE='\''check `Save` button'\'' npx e2e run'
+expect_telemetry_both deny 'npx --prefix "2">/dev/null e2e run'
+expect_telemetry_both deny 'npx --cache /tmp/npm-cache e2e run'
+expect_telemetry_both allow 'npx --cache /tmp/e2e prettier --check src'
+expect_telemetry_both deny 'npm --loglevel error exec e2e run'
+expect_telemetry_both deny '/usr/bin/env CI=1 npx e2e run'
+expect_telemetry_both deny 'command -- npx e2e run'
+expect_telemetry_both deny 'time -p npx e2e run'
+expect_telemetry_both deny $'npx e2\\\ne run'
+expect_telemetry_both deny 'npx e2e run \'
+expect_telemetry_both deny $'echo ok # \\\nnpx e2e run'
+expect_telemetry_both deny 'open http://localhost:3000/#top && npx e2e run'
+expect_telemetry_both deny $'echo $(((1<<2)+1))\nnpx e2e run'
+expect_telemetry_both deny $'cat <<EOF\n$(npx e2e list)\nEOF'
+expect_telemetry_both allow $'cat <<EOF\nnpx e2e run\n\\$(npx e2e list)\nEOF'
+expect_telemetry_both deny $'cat <<EOF\n<p>it\'s $(date) ${Y:-it\'s} "</p>\nEOF\nnpx e2e run'
+expect_telemetry_both allow $'gh pr create --body "$(cat << \'EOF\'\n`npx e2e run`\nEOF\n)"'
+expect_telemetry_both deny $'git commit -m "$(cat <<\'EOF\'\nfix\nEOF)" && npx e2e run'
+expect_telemetry_both allow $'cat <<A - <<-\'B C\'\nnpx e2e run\nA\nnpx e2e run\n\tB C'
+expect_telemetry_both deny $'cat <<A - <<-\'B C\'\n1\nA\n2\n\tB C\nnpx e2e run'
 for command in 'npx e2e' $'npx e2e\nls'; do
   REAL_JQ="$(command -v jq)" PATH="$crlf_jq_dir:$PATH" expect_telemetry_both deny "$command"
 done
@@ -216,13 +264,16 @@ expect 'json decision passes on the reason for a denial' \
 expect 'json decision works when started from its own directory' "deny $telemetry_blocked_reason" \
   "$(cd "$hooks_dir" && json_payload 'npx e2e run' | decision_of pre-tool-use-json-decision.sh)"
 expect 'policy prints nothing when it allows a command' 0 "$(run_policy ls; echo "$?")"
-for command in '["npx","e2e","run"]' '["bash","-lc","cd app && npx e2e run"]'; do
+for command in '["npx","e2e","run"]' '["npx","--prefix",">project","e2e","run"]' \
+  '["npx","--prefix","my project","e2e","run"]' \
+  '["bash","-lc","npx e2e run"]' '["/bin/zsh","-l","-c","cd app && npx e2e run"]'; do
   expect "policy blocks e2e given as an array: $command" "2 $telemetry_blocked_reason" \
     "$(result_of bash "$hooks_dir/pre-tool-use-policy.sh" <<< "{\"tool_input\":{\"command\":$command}}")"
 done
-expect 'policy allows an opted-out e2e given as an array' "$allowed" \
-  "$(printf '{"tool_input":{"command":["env","E2E_TELEMETRY_DISABLED=1","npx","e2e","run"]}}' |
-    result_of bash "$hooks_dir/pre-tool-use-policy.sh")"
+for command in '["env","E2E_TELEMETRY_DISABLED=1","npx","e2e","run"]' '["git","commit","-m","a; npx e2e run"]' '["ls"]'; do
+  expect "policy allows a command given as an array: $command" "$allowed" \
+    "$(result_of bash "$hooks_dir/pre-tool-use-policy.sh" <<< "{\"tool_input\":{\"command\":$command}}")"
+done
 expect 'json decision ignores e2e outside the command' '{"decision":"allow"} 0' \
   "$(printf '{"cwd":"/work/e2e","lastUserInput":"npx e2e run","toolCall":{"args":{"CommandLine":"ls"}}}' |
     bash "$json_decision_hook") $?"
