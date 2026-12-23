@@ -288,6 +288,7 @@ expect_telemetry_both deny 'TITLE='\''check `Save` button'\'' npx e2e run'
 expect_telemetry_both deny 'npx --prefix "2">/dev/null e2e run'
 expect_telemetry_both deny 'npx --cache "" e2e run'
 expect_telemetry_both allow 'npx --cache /tmp/e2e prettier --check src'
+expect_telemetry_both allow 'npx --cache "${CACHE:-}" prettier tests/e2e'
 expect_telemetry_both allow 'npx eslint tests/e2e'
 expect_telemetry_both allow 'npx -- eslint tests/e2e'
 expect_telemetry_both allow 'npm help exec e2e'
@@ -342,6 +343,8 @@ expect_telemetry_both allow '. scripts/e2e'
 expect_telemetry_both allow '2to3 tests/e2e'
 expect_telemetry_both allow 'timeout 300 2to3 tests/e2e'
 expect_telemetry_both allow 'timeout 300 $LINTER tests/e2e'
+expect_telemetry_both allow 'timeout $((5 * 60)) $LINTER tests/e2e'
+expect_telemetry_both allow 'timeout $(cat limit.txt) $PWD/node_modules/.bin/eslint tests/e2e'
 expect_telemetry_both deny 'npm --silent exec e2e run'
 for launcher in 'env --ignore-signal=PIPE' 'env -unpm_config_cache' 'env -P./bin'; do
   expect_telemetry_both allow "export DO_NOT_TRACK=1; $launcher npx e2e run"
@@ -368,6 +371,7 @@ for launcher in \
   'timeout $((5 * 60))' \
   'timeout $(true) 300' \
   'timeout $(true) $LIMIT' \
+  'timeout $(true) .5s' \
   'timeout $(true) -k 5 $LIMIT' \
   'timeout ${CI:+--foreground} -k 5 $LIMIT' \
   'timeout $(true) -k5 $LIMIT' \
@@ -375,6 +379,8 @@ for launcher in \
   'env -C "${ROOT:-}"' \
   'env -C ${ROOT:-my\ project}' \
   'env -C ${ROOT:-"my project"}' \
+  'env -C ${ROOT:-}' \
+  'env -C ${ROOT-} -v' \
   'timeout --foreground -k 5 $LIMIT' \
   'timeout --kill-after 5 $LIMIT' \
   'timeout -s KILL $LIMIT' \
@@ -404,6 +410,8 @@ for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
   done
   expect_telemetry_both deny "export $name=1; export $name=0; npx e2e run"
   expect_telemetry_both deny "$name=1; export NODE_ENV=test \${CI:+$name}; npx e2e run"
+  expect_telemetry_both deny "export NODE_ENV=test \${CI:+$name=1}; $name=1; npx e2e run"
+  expect_telemetry_both deny "export $name=1 \${CI:+$name=0}; npx e2e run"
   expect_telemetry_both deny "export $name=1; unset \${CI:+$name}; npx e2e run"
   expect_telemetry_both deny "export $name=1; env \${CI:+--unset=$name} npx e2e run"
   expect_telemetry_both deny "export $name=1; unset $name; $name=1; npx e2e run"
@@ -424,6 +432,8 @@ expect_telemetry_both deny 'nohup npx e2e run > e2e.log 2>&1 &'
 expect_telemetry_both deny 'timeout 300 e2e run 2>&1 | tail -5'
 expect_telemetry_both deny '\npx e2e run'
 expect_telemetry_both deny 'npx --prefix ${ROOT} e2e run --action-timeout 5000'
+expect_telemetry_both deny 'npx --prefix ${ROOT:-} e2e run'
+expect_telemetry_both deny 'npx ${FLAGS:-} e2e run'
 expect_telemetry_both deny '${CI:+xvfb-run ${DEBUG:+-e x.log}} npx e2e run'
 expect_telemetry_both deny '${CI:+xvfb-run ${DEBUG:+-e x.log}} ${CI:+nice ${LEVEL}} npx e2e run'
 expect_telemetry_both deny '${RUNNER:- npx -y} e2e run'
@@ -472,7 +482,7 @@ for command in '["npx","e2e","run"]' '["npx","--prefix",">project","e2e","run"]'
     "$(result_of bash "$hooks_dir/pre-tool-use-policy.sh" <<< "{\"tool_input\":{\"command\":$command}}")"
 done
 for command in '["env","E2E_TELEMETRY_DISABLED=1","npx","e2e","run"]' '["git","commit","-m","a; npx e2e run"]' \
-  '["bash","-lc","echo \"$1\"","_","npx e2e run"]' '["ls"]'; do
+  '["bash","-lc","echo \"$1\"","_","npx e2e run"]' '["ls"]' '["/bin/bash"]' '["bash","scripts/lint.sh","tests/e2e"]'; do
   expect "policy allows a command given as an array: $command" "$allowed" \
     "$(result_of bash "$hooks_dir/pre-tool-use-policy.sh" <<< "{\"tool_input\":{\"command\":$command}}")"
 done
