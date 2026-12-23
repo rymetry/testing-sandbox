@@ -157,12 +157,13 @@ is_e2e_without_telemetry_opt_out() {
 
 # コミットメッセージや heredoc 内の文言（`npx e2e` など）をコマンドとして誤検出しないよう、
 # 引用符と heredoc 本文を考慮して単純コマンド単位へ分割する。
-# 呼び出し元が空白で単語に分けられるよう、引用した空白は _ に、リダイレクトは > で始まる 1 語に置き換える。
+# 呼び出し元が空白で単語に分けられるよう、引用した空白と > は . に、リダイレクトは > で始まる 1 語に置き換える。
 # 二重引用符の中でも $( ) は実行されるので、中身を別のコマンドとして分ける。
 # バッククォートは文言の引用にも使うので分けないが、代入で受け取る e2e を見つけられるよう、続く空白を残す。
 split_simple_commands_unquoted() {
-  awk '
-    function quoted(ch) { return ch ~ /[ \t]/ && buf !~ /`/ ? "_" : ch }
+  # macOS の awk は、UTF-8 のロケールでも substr で 1 バイトずつ切り出し、それを正規表現と比べると異常終了する。
+  LC_ALL=C awk '
+    function quoted(ch) { return ch ~ /[ \t>]/ && !index(buf, "`") ? "." : ch }
     BEGIN { q = ""; hd = ""; hd_strip = 0; buf = ""; nest = 0 }
     {
       line = $0
@@ -208,7 +209,7 @@ split_simple_commands_unquoted() {
             }
             if (delim != "" && hd == "") { hd = delim; hd_strip = strip }
             i = j - 1
-          } else if (ch ~ /[<>]/ || substr(line, i, 2) == "&>") {
+          } else if (ch ~ /[<>]/ || (ch == "&" && substr(line, i + 1, 1) == ">")) {
             sub(/(^|[ \t])([0-9]+|[{][A-Za-z0-9_]+[}])$/, "", buf)
             buf = buf " >"
             while (substr(line, i + 1, 1) ~ /[<>&|]/) i++
@@ -218,7 +219,7 @@ split_simple_commands_unquoted() {
             if (nest && ch == "(") {
               depth[nest]++
             } else if (nest && ch == ")" && depth[nest]-- == 0) {
-              buf = outer[nest--] "_"
+              buf = outer[nest--] "."
               q = "\""
             }
           } else {
@@ -232,7 +233,7 @@ split_simple_commands_unquoted() {
             i++
           } else if (ch == "\"") {
             q = ""
-          } else if (substr(line, i, 2) == "$(" && substr(line, i, 3) != "$((") {
+          } else if (ch == "$" && substr(line, i, 2) == "$(" && substr(line, i, 3) != "$((") {
             outer[++nest] = buf
             depth[nest] = 0
             buf = ""
