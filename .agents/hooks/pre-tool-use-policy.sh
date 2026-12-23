@@ -146,6 +146,7 @@ is_e2e_without_telemetry_opt_out() {
           env|*/env|command|exec|nohup|*/nohup|time|*/time) launcher="${word##*/}" ;;
           timeout|*/timeout|gtimeout|*/gtimeout) state=timeout launcher=timeout ;;
           if|then|elif|else|do|while|until|'!'|'{') ;;
+          function) state=launcher_opt_val ;;
           npx|*/npx) state=npx ;;
           npm|*/npm) state=npm launcher=npm ;;
           e2e|*/e2e|e2e-web|*/e2e-web)
@@ -234,9 +235,10 @@ split_simple_commands() {
     # 開いている引用符や括弧を、閉じる文字で kind に積む。1 文字で閉じない $\047 \047 と heredoc の本文は、2 文字で表す。
     BEGIN {
       top = 0
-      command_start = "^[ \t]*((if|then|elif|else|while|until|do|time([ \t]+-p)?|!|[{])[ \t]+)*"
+      command_start = "^[ \t]*((if|then|elif|else|while|until|do|time([ \t]+-p)?|!|[{]|function[ \t]+[^ \t]+)[ \t]+)*"
       case_word = command_start "case[ \t]"
       test_word = command_start "[[][[]([ \t(]|$)"
+      negation = command_start "!$"
     }
     function drop_optional(text) {
       while (gsub(/\001[^\001\002]*\002/, "", text)) continue
@@ -256,9 +258,26 @@ split_simple_commands() {
       print_variants(substr(text, 1, start - 1) substr(text, end + 1), count + 1)
       print_variants(substr(text, 1, start - 1) substr(text, start + 1, end - start - 1) substr(text, end + 1), count + 1)
     }
+    # 関数の本体は、いつ、どのシェルで実行されるか分からないので、実行しない場合と並べた候補として出力する。
+    function track_body(    count, j) {
+      count = split(substr(buf, 1, 256), words)
+      for (j = 1; j <= count; j++) {
+        if (words[j] == "function") {
+          defining[top] = 1
+          j++
+        } else if (words[j] == "{") {
+          is_body[top, ++depth[top]] = defining[top]
+          if (defining[top]) print "(\n|"
+          defining[top] = 0
+        } else if (words[j] == "}") {
+          if (is_body[top, depth[top]--]) print "|\n&"
+        } else if (words[j] !~ /^(if|then|elif|else|fi|while|until|do|done|esac|time|-p|!)$/) break
+      }
+    }
     function flush() {
       # 配列の要素は、コマンドではない。
       if (buf != "" && !array[top]) {
+        if (buf ~ /[{}]|function/) track_body()
         varies = index(buf, "\002")
         if (varies) print "("
         print_variants(buf, 0)
@@ -271,7 +290,7 @@ split_simple_commands() {
       if (pattern[top]) {
         if (buf ~ /^[ \t]*esac$/) pattern[top] = 0
       } else if (substr(buf, length(buf) - 2) ~ /^[ \t]in$/ && buf ~ case_word) {
-        buf = ""
+        flush()
         pattern[top] = 1
       }
     }
@@ -283,6 +302,12 @@ split_simple_commands() {
     }
     # [[ ]] の中の && や ( ) は、コマンドを区切らない。
     function in_test() { return buf ~ test_word && buf !~ /[ \t)][]][]]([ \t]|$)/ }
+    # @(a|b) のような拡張パターンの中も同じ。if !(a) の ! は、パターンではない。
+    function in_glob(ch) {
+      if (ch == "(" && buf ~ /[?*+@!]$/ && (pattern[top] || buf !~ negation)) globs[top]++
+      else if (ch == ")" && globs[top]) return globs[top]--
+      return globs[top]
+    }
     function starts_word() { return buf == "" || substr(buf, length(buf) - 1) ~ /[ \t]\002?$/ }
     # 空の引用も 1 つの引数なので、語として残す。
     function leave_quote() { if (starts_word() || substr(buf, length(buf)) == "\002") buf = buf "\004"; top-- }
@@ -396,7 +421,7 @@ split_simple_commands() {
           if (i == len) { continued = 1; break }
           ch = substr(line, ++i, 1)
           if (kind[top] != "<<") add_quoted(ch, 1)
-        } else if (in_commands && ch ~ /[&|()]/ && in_test()) {
+        } else if (in_commands && ch ~ /[&|()]/ && (in_test() || in_glob(ch))) {
           buf = buf ch
         } else if (in_commands && pattern[top] && (ch ~ /[|)]/ || ch == "(" && buf ~ /^[ \t]*$/)) {
           buf = ""
@@ -429,9 +454,17 @@ split_simple_commands() {
             skip("[<>&|]")
             skip("[ \t]")
           }
+        } else if (ch == "(" && buf !~ /=$/ && substr(line, i + 1, 64) ~ /^[ \t]*[)]/) {
+          skip("[ \t]")
+          i++
+          # 関数の名前は、コマンドではない。
+          sub(/[^ \t]+[ \t]*$/, "", buf)
+          flush()
+          defining[top] = 1
         } else if (ch == "(") {
           is_array = buf ~ /=$/
           flush()
+          defining[top] = 0
           enter_commands(")", "")
           array[top] = is_array
           if (arithmetic[top - 1]) arithmetic[top] = 1
@@ -458,18 +491,24 @@ split_simple_commands() {
 
 # 引き継ぐ状態を 4 桁で表したもの。
 restore() { e2e_disabled_value="${1:0:1}" e2e_disabled_exported="${1:1:1}" dnt_value="${1:2:1}" dnt_exported="${1:3:1}"; }
-scopes='' common=1111
+# scopes には、範囲ごとに、始まりの状態と、どの候補でも成り立つ状態を積む。
+scopes=''
 while read -r -a words; do
   # bash 3.2 は set -u のもとで空の配列を未定義とみなす。
   [ "${#words[@]}" -gt 0 ] || continue
   inherited="$e2e_disabled_value$e2e_disabled_exported$dnt_value$dnt_exported"
   case "${words[0]}" in
-    '(') scopes="$inherited$scopes"; continue ;;
+    '(') scopes="${inherited}1111$scopes"; continue ;;
     # サブシェルの中の変更は、外に引き継がれない。
-    ')') restore "$scopes"; scopes="${scopes:4}"; continue ;;
+    ')') restore "$scopes"; scopes="${scopes:8}"; continue ;;
     # どの候補も同じ状態から判定し、すべての候補で成り立つ状態だけを引き継ぐ。
-    '|') printf -v common '%04o' $((8#$common & 8#$inherited)); restore "$scopes"; continue ;;
-    '&') restore "$common"; common=1111 scopes="${scopes:4}"; continue ;;
+    '|')
+      printf -v common '%04o' $((8#${scopes:4:4} & 8#$inherited))
+      restore "$scopes"
+      scopes="${scopes:0:4}$common${scopes:8}"
+      continue
+      ;;
+    '&') restore "${scopes:4}"; scopes="${scopes:8}"; continue ;;
   esac
   if is_e2e_without_telemetry_opt_out "${words[@]}"; then
     deny 'Blocked: e2e CLI を直接実行するときは E2E_TELEMETRY_DISABLED=1 を付けるか npm run test:e2e / npm run test:e2e:run を使ってください。'
