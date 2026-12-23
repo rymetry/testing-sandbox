@@ -412,6 +412,11 @@ for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
   expect_telemetry_both deny "$name=1; export NODE_ENV=test \${CI:+$name}; npx e2e run"
   expect_telemetry_both deny "export NODE_ENV=test \${CI:+$name=1}; $name=1; npx e2e run"
   expect_telemetry_both deny "export $name=1 \${CI:+$name=0}; npx e2e run"
+  expect_telemetry_both deny "export $name=1; export NODE_ENV=test \$(cat test.env); npx e2e run"
+  expect_telemetry_both allow "export \$(cat test.env); export $name=1; npx e2e run"
+  expect_telemetry_both allow "export $name=1; export NODE_ENV=\$(cat env.txt); npx e2e run"
+  expect_telemetry_both deny "export $name=1; for line in \$(cat test.env); do export \"\$line\"; done; npx e2e run"
+  expect_telemetry_both deny "export $name=1; unset \$(cat names.txt); npx e2e run"
   expect_telemetry_both deny "export $name=1; unset \${CI:+$name}; npx e2e run"
   expect_telemetry_both deny "export $name=1; env \${CI:+--unset=$name} npx e2e run"
   expect_telemetry_both deny "export $name=1; unset $name; $name=1; npx e2e run"
@@ -434,6 +439,11 @@ expect_telemetry_both deny '\npx e2e run'
 expect_telemetry_both deny 'npx --prefix ${ROOT} e2e run --action-timeout 5000'
 expect_telemetry_both deny 'npx --prefix ${ROOT:-} e2e run'
 expect_telemetry_both deny 'npx ${FLAGS:-} e2e run'
+expect_telemetry_both deny 'npx --cache ${LOCAL_CACHE:-} ${CI:+/tmp/npm-cache} e2e run'
+expect_telemetry_both deny 'env ${CLEAN:+-i} ${CI:+xvfb-run} npx e2e run'
+expect_telemetry_both deny 'export DO_NOT_TRACK=1; env ${CLEAN:+-i} ${CI:+xvfb-run} npx e2e run'
+expect_telemetry_both deny '${A:+x} ${B:+x} ${C:+x} ${D:+x} ${E:+x} ${F:+x} npx e2e run'
+expect_telemetry_both deny $'printf "\002"\nnpx e2e run'
 expect_telemetry_both deny '${CI:+xvfb-run ${DEBUG:+-e x.log}} npx e2e run'
 expect_telemetry_both deny '${CI:+xvfb-run ${DEBUG:+-e x.log}} ${CI:+nice ${LEVEL}} npx e2e run'
 expect_telemetry_both deny '${RUNNER:- npx -y} e2e run'
@@ -477,12 +487,15 @@ expect 'policy prints nothing when it allows a command' 0 "$(run_policy ls; echo
 for command in '["npx","e2e","run"]' '["npx","--prefix",">project","e2e","run"]' \
   '["npx","--prefix","my project","e2e","run"]' \
   '["bash","-lc","npx e2e run","_","filter"]' '["/bin/zsh","-l","-c","cd app && npx e2e run"]' \
-  '["bash","-Eeuc","npx e2e run"]' '["C:\\\\Git\\\\bin\\\\bash.exe","-c","--","npx e2e run"]'; do
+  '["bash","-Eeuc","npx e2e run"]' '["bash","-eo","pipefail","-c","npx e2e run"]' \
+  '["bash","-c","-e","npx e2e run"]' '["bash","--rcfile","rc","+O","extglob","-c","npx e2e run"]' \
+  '["C:\\\\Git\\\\bin\\\\bash.exe","-c","--","npx e2e run"]'; do
   expect "policy blocks e2e given as an array: $command" "2 $telemetry_blocked_reason" \
     "$(result_of bash "$hooks_dir/pre-tool-use-policy.sh" <<< "{\"tool_input\":{\"command\":$command}}")"
 done
 for command in '["env","E2E_TELEMETRY_DISABLED=1","npx","e2e","run"]' '["git","commit","-m","a; npx e2e run"]' \
-  '["bash","-lc","echo \"$1\"","_","npx e2e run"]' '["ls"]' '["/bin/bash"]' '["bash","scripts/lint.sh","tests/e2e"]'; do
+  '["bash","-lc","echo \"$1\"","_","npx e2e run"]' '["ls"]' '["/bin/bash"]' '["bash","scripts/lint.sh","tests/e2e"]' \
+  '["bash","scripts/test.sh","-c","e2e"]' '["bash","--","scripts/test.sh","-c","e2e"]'; do
   expect "policy allows a command given as an array: $command" "$allowed" \
     "$(result_of bash "$hooks_dir/pre-tool-use-policy.sh" <<< "{\"tool_input\":{\"command\":$command}}")"
 done
