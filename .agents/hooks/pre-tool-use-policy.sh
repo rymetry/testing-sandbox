@@ -90,8 +90,16 @@ is_e2e_without_telemetry_opt_out() {
   local assigned_e2e_disabled="$e2e_disabled_value" assigned_dnt="$dnt_value"
   e2e_disabled=$((e2e_disabled_value & e2e_disabled_exported)) dnt=$((dnt_value & dnt_exported))
   for word in "$@"; do
-    # リダイレクトはコマンドのどこにでも書ける。
-    case "$word" in '>'*) continue ;; esac
+    case "$word" in
+      # リダイレクトはコマンドのどこにでも書ける。
+      '>'*) continue ;;
+      # 展開した値から起動名とオプションは読むが、抑止は値しだいなので、代入の値と export する名前は数えない。
+      =[A-Za-z_]*=*) word="${word#=}" word="${word%%=*}=" ;;
+      =*)
+        [ "$state" != export ] || continue
+        word="${word#=}"
+        ;;
+    esac
     case "$state" in
       cmd)
         case "$word" in
@@ -107,7 +115,7 @@ is_e2e_without_telemetry_opt_out() {
           export) state=export ;;
           unset) state=unset ;;
           -*)
-            [ "$launcher" != timeout ] || state=timeout
+            [ "$launcher" != 'timeout $' ] || state=timeout launcher=timeout
             [ -n "$launcher" ] && read_launcher_option "$word" || return 1
             ;;
           # $( ) だけの語は、空にも、オプションにも、npx にも展開されうる。env では、-i かもしれない。
@@ -121,14 +129,18 @@ is_e2e_without_telemetry_opt_out() {
             [ "$e2e_disabled" = 0 ] && [ "$dnt" = 0 ] && return 0
             return 1
             ;;
-          # timeout のオプションが $( ) だけなら、その次が制限時間。
-          [0-9]*) [ "$launcher" = timeout ] || return 1 ;;
+          # timeout の直後の $( ) がオプションなら、その次が制限時間。
+          [0-9]*|'$'*) [ "$launcher" = 'timeout $' ] && launcher=timeout || return 1 ;;
           *) return 1 ;;
         esac
         ;;
       timeout)
         # 制限時間の次が、実行するコマンド。
-        case "$word" in -*) read_launcher_option "$word" ;; *) state=cmd ;; esac
+        case "$word" in
+          -*) read_launcher_option "$word" ;;
+          '$') state=cmd launcher='timeout $' ;;
+          *) state=cmd ;;
+        esac
         ;;
       export)
         case "$word" in
@@ -185,7 +197,8 @@ is_e2e_without_telemetry_opt_out() {
 
 # 引用符と heredoc の中の文言（`npx e2e` など）をコマンドと誤検出しないよう、シェルの入れ子をたどって
 # 単純コマンドごとに 1 行で出力する。サブシェルとコマンド置換の前後には、( と ) だけの行を出力する。
-# 呼び出し元が単語に分けて読めるよう、引用した空白と > ( ) は . に、$( ) は $ に、リダイレクトは > で始まる 1 語に置き換える。
+# 呼び出し元が単語に分けて読めるよう、引用した空白と > ( ) は . に、$( ) は $ に、リダイレクトは > で始まる 1 語に、
+# ${名前:+値} などの値は = で始まる語に置き換える。
 split_simple_commands() {
   # macOS の awk は、UTF-8 のロケールでも substr で 1 バイトずつ切り出し、それを正規表現と比べると異常終了する。
   LC_ALL=C awk '
@@ -199,7 +212,8 @@ split_simple_commands() {
       if (buf != "" && !array[top]) {
         # ${名前:+値} は空にもなるので、値のない行も出力する。
         without = buf
-        if (gsub(/\001[^\002]*\002/, "", without)) print without
+        while (gsub(/\001[^\001\002]*\002/, "", without)) continue
+        if (without != buf) print without
         gsub(/[\001\002]/, "", buf)
         print buf
       }
@@ -220,7 +234,7 @@ split_simple_commands() {
       unquoted[top] = 0
       optional[top] = 0
     }
-    function starts_word() { return buf == "" || substr(buf, length(buf), 1) ~ /[ \t]/ }
+    function starts_word() { return buf == "" || substr(buf, length(buf), 1) ~ /[ \t\001]/ }
     # 空の引用も 1 つの引数なので、語として残す。
     function leave_quote() { if (starts_word()) buf = buf "."; top-- }
     function enter_commands(closer, rest) {
@@ -239,10 +253,9 @@ split_simple_commands() {
       print ")"
       buf = outer[top--]
     }
-    function add_quoted(ch) {
-      if (ch ~ /[ \t>()]/ && !(unquoted[top] && ch ~ /[ \t]/)) ch = "."
-      # 展開した値は確かではないので、その中の代入は抑止と認めない。
-      else if (ch == "=" && replaced[top]) ch = "=$"
+    function add_quoted(ch, escaped) {
+      if (ch ~ /[ \t>()]/) ch = unquoted[top] && !escaped && ch ~ /[ \t]/ ? " " : "."
+      if (replaced[top] && ch != " " && starts_word()) buf = buf "="
       buf = buf ch
     }
     function skip(chars) { while (substr(line, i + 1, 1) ~ chars) i++ }
@@ -316,7 +329,7 @@ split_simple_commands() {
         if (ch == "\\" && kind[top] != "\047") {
           if (i == len) { continued = 1; break }
           ch = substr(line, ++i, 1)
-          if (kind[top] != "<<") add_quoted(ch)
+          if (kind[top] != "<<") add_quoted(ch, 1)
         } else if (in_commands && pattern[top] && (ch ~ /[|)]/ || ch == "(" && buf ~ /^[ \t]*$/)) {
           buf = ""
           if (ch == ")") pattern[top] = 0
