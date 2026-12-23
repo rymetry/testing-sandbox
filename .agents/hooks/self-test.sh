@@ -560,6 +560,8 @@ expect_telemetry_both deny '(f ( ) { :; }; export DO_NOT_TRACK=1); npx e2e run'
 expect_telemetry_both allow 'e2e() { npm run test:e2e:run -- "$@"; }'
 expect_telemetry_both allow $'e2e () {\n  npm run test:e2e:run -- "$@"\n}'
 expect_telemetry_both allow 'args=(); { export DO_NOT_TRACK=1; }; npx e2e run'
+expect_telemetry_both deny 'f() { args=(a b); export DO_NOT_TRACK=1; }; npx e2e run'
+expect_telemetry_both deny 'args=(a b) n=1; npx e2e run'
 # 拡張パターンの ( ) と | は、コマンドを区切らない。
 for mark in '?' '*' '+' '@' '!'; do
   expect_telemetry_both allow "ls tests/$mark(unit|e2e)/*.ts"
@@ -591,7 +593,21 @@ for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
     expect_telemetry_both deny "f() { $keyword $name=1; npx e2e guide; }; f"
     expect_telemetry_both allow "f() { $keyword $name=1; export $name; npx e2e guide; }; f"
     expect_telemetry_both allow "export $name=1; f() { $keyword args=\"\$*\"; npx e2e guide; }; f"
+    expect_telemetry_both allow "export $name=0; f() { $keyword $name=1; npx e2e guide; }; f"
+    # 配列の後の語も、同じコマンドの引数。
+    expect_telemetry_both deny "export $name=1; f() { $keyword args=(\"\$@\") $name; npx e2e \"\${args[@]}\"; }; f guide"
+    expect_telemetry_both deny "export $name=1; f() { $keyword args=("$'\n'"  a \$(date)"$'\n'") $name=\"\$CI\"; npx e2e guide; }; f"
+    expect_telemetry_both allow "f() { $keyword args=(\"\$@\") $name=1; export $name; npx e2e guide; }; f"
   done
+  for value in '="${CI:-0}"' '=' '=0'; do
+    expect_telemetry_both deny "export $name=1; f() { readonly $name$value; npx e2e guide; }; f"
+  done
+  expect_telemetry_both deny "export $name=1; readonly \"\$1\"; npx e2e guide"
+  expect_telemetry_both allow "export $name=1; readonly $name; npx e2e guide"
+  expect_telemetry_both allow "export $name; readonly $name=1; npx e2e guide"
+  # 値を表示するだけのオプション。
+  expect_telemetry_both allow "export $name=1; declare -p $name; npx e2e guide"
+  expect_telemetry_both allow "export $name=1; typeset -p $name; npx e2e guide"
 done
 expect_telemetry_both allow 'echo ${CI:+Build } #42; npx e2e run'
 expect_telemetry_both allow 'npx "prettier${CI:+@3}" tests/e2e'
