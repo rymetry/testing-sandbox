@@ -46,7 +46,9 @@ describe('simplePdf', () => {
     return found.slice(1);
   };
 
-  /** 入れ子の辞書は、キーを `/Resources/Font/F1` のようにつないで 1 段にする。 */
+  // 表示を変えるキー（CropBox や Encoding など）を見落とさないように、readPdf が意味を扱うキーだけを通す。
+  const KNOWN_KEY =
+    /^(\/(?:Size|Root|Type|Pages|Kids|Count|Parent|MediaBox|Resources\/Font\/\w+|Contents|Length|Subtype|BaseFont))$/;
   const parseDictionary = (source: string) => {
     const entries: Record<string, string | undefined> = {};
     const parents: string[] = [];
@@ -59,14 +61,24 @@ describe('simplePdf', () => {
         expect(key).toBe('');
         expect(parents.pop()).toBeDefined();
       } else if (key) {
-        entries[parents.join('') + key] = token;
+        const [path = ''] = match(parents.join('') + key, KNOWN_KEY);
+        entries[path] = token;
         key = '';
       } else {
+        expect(parents).not.toEqual([]);
         [key = ''] = match(token, /^(\/.+)$/);
       }
     }
     expect(parents).toEqual([]);
     return entries;
+  };
+
+  const OPERANDS: Record<string, RegExp> = {
+    BT: /^$/,
+    ET: /^$/,
+    Tf: /^(\/\S+) ([\d.]+)$/,
+    Td: /^(-?[\d.]+) (-?[\d.]+)$/,
+    Tj: /^\(([^]*)\)$/,
   };
 
   /** 多くの PDF ライブラリは、壊れた相互参照テーブルを作り直して開き、不具合を隠す。そのため、依存を使わず厳密に読む。 */
@@ -101,21 +113,22 @@ describe('simplePdf', () => {
     expect(page['/Parent']).toBe(catalog['/Pages']);
     const [left = NaN, bottom = NaN, right = NaN, top = NaN] = match(
       page['/MediaBox'] ?? '',
-      /^\[\s*(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*\]$/,
+      /^\[\s*(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s*\]$/,
     ).map(Number);
     const contents = load(page['/Contents']);
-    expect(contents.entries['/Filter']).toBeUndefined();
     expect(contents.stream).toHaveLength(Number(contents.entries['/Length']));
 
     const shown: { text: string; font: typeof page; size: number; x: number; y: number }[] = [];
-    let state = { inText: false, font: {} as typeof page, size: 0, x: 0, y: 0 };
+    let state = { inText: false, font: {}, size: 0, x: 0, y: 0 };
     let operands: string[] = [];
     for (const [token] of contents.stream.matchAll(/\((?:\\.|[^\\()])*\)|[^\s()]+|\S/g)) {
       if (!/^[A-Za-z]/.test(token)) {
         operands.push(token);
         continue;
       }
-      const [first = '', second = ''] = operands;
+      const pattern = OPERANDS[token];
+      if (!pattern) throw new Error(`unknown operator ${token}`);
+      const [first = '', second = ''] = match(operands.join(' '), pattern);
       operands = [];
       // フォントの指定（Tf）だけは、テキストオブジェクト（BT から ET まで）の外にも書ける。
       if (token !== 'Tf') expect(state.inText, token).toBe(token !== 'BT');
@@ -123,19 +136,18 @@ describe('simplePdf', () => {
       else if (token === 'ET') state.inText = false;
       else if (token === 'Tf') state = { ...state, font: load(page[`/Resources/Font${first}`], '/Font').entries, size: Number(second) };
       else if (token === 'Td') state = { ...state, x: state.x + Number(first), y: state.y + Number(second) };
-      else if (token === 'Tj') shown.push({ ...state, text: first.slice(1, -1).replace(/\\(.)/g, '$1') });
-      else throw new Error(`unknown operator ${token}`);
+      else shown.push({ ...state, text: first.replace(/\\(.)/g, '$1') });
     }
     expect(state.inText).toBe(false);
     return { left, bottom, right, top, shown };
   };
 
   it('opens as one page that shows each line in Helvetica, inside the page and without overlap', () => {
-    // 行数と最終行を実際の請求書に合わせる。短い一覧では、請求書の行がページからはみ出しても気づけない。
+    // 実際の請求書と同じ行数にし、ユーザー名は登録できるうちで最も幅の広いものにする。短い一覧では、はみ出しに気づけない。
     const lines = [
       'Invoice',
-      'Invoice for a\\b (c)',
-      'Plan: Pro',
+      `Invoice for ${'m'.repeat(20)}`,
+      'Plan: \\ (Pro)',
       'Open todos: 3',
       'Issued: 2026-01-02',
       '',
@@ -148,11 +160,12 @@ describe('simplePdf', () => {
       expect(font).toMatchObject({ '/Subtype': '/Type1', '/BaseFont': '/Helvetica' });
       expect(size).toBeGreaterThan(0);
       expect(x).toBeGreaterThanOrEqual(left);
-      // Helvetica の字幅で計算すると、上のどの行も、幅は「文字数 × フォントサイズ」の半分に収まる。
-      expect(x + (text.length * size) / 2).toBeLessThanOrEqual(right);
-      expect(y + size).toBeLessThanOrEqual(ceiling);
-      expect(y).toBeGreaterThanOrEqual(bottom);
-      ceiling = y;
+      // Helvetica の字形の寸法で計算すると、上のどの行も、幅は「文字数 × サイズ」の 7 割に、
+      // 高さはベースラインの上 3/4 から下 1/4 までに収まる。
+      expect(x + text.length * size * 0.7).toBeLessThanOrEqual(right);
+      expect(y + size * 0.75).toBeLessThanOrEqual(ceiling);
+      ceiling = y - size * 0.25;
+      expect(ceiling).toBeGreaterThanOrEqual(bottom);
     }
   });
 
