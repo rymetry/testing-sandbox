@@ -67,7 +67,8 @@ is_e2e_without_telemetry_opt_out() {
           env|*/env) state=env ;;
           # コマンド置換だけの語は、空にも npx にも展開されうる。
           .) ;;
-          command|exec|time|-p|--|if|then|elif|else|do|while|until|'!'|'{') ;;
+          timeout|gtimeout) state=timeout ;;
+          command|exec|nohup|time|-p|--|if|then|elif|else|do|while|until|'!'|'{') ;;
           npx|*/npx) state=npx ;;
           npm|*/npm) state=npm ;;
           e2e|*/e2e|e2e-web|*/e2e-web)
@@ -140,6 +141,15 @@ is_e2e_without_telemetry_opt_out() {
         esac
         ;;
       npm_opt_val) state=npm ;;
+      timeout)
+        case "$word" in
+          -k|--kill-after|-s|--signal) state=timeout_opt_val ;;
+          -*) ;;
+          # 制限時間の次が、実行するコマンド。
+          *) state=cmd ;;
+        esac
+        ;;
+      timeout_opt_val) state=timeout ;;
       npx)
         case "$word" in
           -p|--package|-c|--call|--prefix|-C|--userconfig|--cache|--loglevel|--registry|--workspace|-w)
