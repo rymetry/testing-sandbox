@@ -234,7 +234,9 @@ split_simple_commands() {
     # 開いている引用符や括弧を、閉じる文字で kind に積む。1 文字で閉じない $\047 \047 と heredoc の本文は、2 文字で表す。
     BEGIN {
       top = 0
-      case_word = "^[ \t]*((if|then|elif|else|while|until|do|time([ \t]+-p)?|!|[{])[ \t]+)*case[ \t]"
+      command_start = "^[ \t]*((if|then|elif|else|while|until|do|time([ \t]+-p)?|!|[{])[ \t]+)*"
+      case_word = command_start "case[ \t]"
+      test_word = command_start "[[][[][ \t]"
     }
     function drop_optional(text) {
       while (gsub(/\001[^\001\002]*\002/, "", text)) continue
@@ -279,6 +281,8 @@ split_simple_commands() {
       unquoted[top] = 0
       operator[top] = ""
     }
+    # [[ ]] の中の && や ( ) は、コマンドを区切らない。
+    function in_test() { return buf ~ test_word && buf !~ /[ \t][]][]]([ \t]|$)/ }
     function starts_word() { return buf == "" || substr(buf, length(buf) - 1) ~ /[ \t]\002?$/ }
     # 空の引用も 1 つの引数なので、語として残す。
     function leave_quote() { if (starts_word() || substr(buf, length(buf)) == "\002") buf = buf "\004"; top-- }
@@ -331,16 +335,17 @@ split_simple_commands() {
       return 1
     }
     # 閉じた ${ } の値を、空になりうる範囲と、値の分からない印で表す。
-    function leave_expansion(    value, mark) {
+    function leave_expansion(    value, least, mark) {
       if (operator[top] != "") {
         value = substr(buf, before[top] + 1)
         buf = substr(buf, 1, before[top])
-        mark = value ~ /^[ \t\003]/ ? "" : "\003"
+        least = drop_optional(value)
+        mark = value ~ /^[ \t]*\003/ ? "" : "\003"
         # ${名前:+値} は、値があるかないかのどちらかなので、文字どおりに読める。
         if (operator[top] == "+") buf = buf "\001" value "\002"
         # 既定値に文字があれば、${名前:-値} は空にならない。
-        else if (operator[top] == ":-" && drop_optional(value) ~ /[^ \t]/) buf = buf mark value
-        else buf = buf "\001" mark value "\002"
+        else if (operator[top] == ":-" && least ~ /[^ \t\004]/) buf = buf mark value
+        else buf = buf "\001" mark value "\002" (operator[top] == ":-" && least ~ /\004/ ? "\004" : "")
       }
       top--
     }
@@ -391,6 +396,8 @@ split_simple_commands() {
           if (i == len) { continued = 1; break }
           ch = substr(line, ++i, 1)
           if (kind[top] != "<<") add_quoted(ch, 1)
+        } else if (in_commands && ch ~ /[&|()]/ && in_test()) {
+          add_quoted(ch)
         } else if (in_commands && pattern[top] && (ch ~ /[|)]/ || ch == "(" && buf ~ /^[ \t]*$/)) {
           buf = ""
           if (ch == ")") pattern[top] = 0
@@ -438,8 +445,8 @@ split_simple_commands() {
       if (continued) next
       if (kind[top] == "" || kind[top] ~ /[)`]/) {
         track_case()
-        # case の in は、次の行にも書ける。
-        if (buf ~ case_word) buf = buf " "; else flush()
+        # case の in と [[ ]] は、次の行にも書ける。
+        if (buf ~ case_word || in_test()) buf = buf " "; else flush()
         enter_heredoc()
       } else if (kind[top] != "<<") {
         buf = buf "."
