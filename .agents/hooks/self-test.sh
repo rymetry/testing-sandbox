@@ -472,7 +472,7 @@ expect_telemetry_both deny '\npx e2e run'
 expect_telemetry_both deny 'npx --prefix ${ROOT} e2e run --action-timeout 5000'
 expect_telemetry_both deny 'npx --prefix ${ROOT:-} e2e run'
 expect_telemetry_both deny 'npx --cache ${CI:+""} e2e run'
-for word in '-u${EXTRA:-}' '-u${EXTRA:-""}' "-u\${EXTRA:-''}" '-u${EXTRA:-${OTHER:-}}' '-u ${EXTRA:-${CI:+CI}}' '-u"${EXTRA:-}"' '-u ${EXTRA:-}' '-u ${EXTRA-CI}' '-u${EXTRA-CI}' '-C${EXTRA:-}' '-u${EXTRA:- }'; do
+for word in '-u${EXTRA:-}' '-u${EXTRA:-""}' "-u\${EXTRA:-''}" '-u${EXTRA:-${OTHER:-}}' '-u${EXTRA:-"${OTHER:-}"}' '-u ${EXTRA:-${CI:+CI}}' '-u"${EXTRA:-}"' '-u ${EXTRA:-}' '-u ${EXTRA-CI}' '-u ${EXTRA-""}' '-u${EXTRA-CI}' '-C${EXTRA:-}' '-u${EXTRA:- }'; do
   expect_telemetry_both deny "env $word NODE_OPTIONS npx e2e run"
 done
 expect_telemetry_both deny 'env -u ${EXTRA:- CI} npx e2e run'
@@ -483,9 +483,9 @@ expect_telemetry_both allow 'npx ${CI:+--yes} prettier ${FILE} e2e'
 expect_telemetry_both allow 'npx --cache ${CI:+/tmp/}"${CACHE-npm-cache}" prettier --check tests/e2e'
 expect_telemetry_both deny 'npx --cache ${CI:+/tmp/}"${CACHE-npm-cache}" e2e run'
 for word in '")"' '"|"' '"&"'; do
-  expect_telemetry_both deny "export DO_NOT_TRACK=1; (unset DO_NOT_TRACK; [[ -z \$sep || $word == \$sep ]]; npx e2e run)"
+  expect_telemetry_both deny "export DO_NOT_TRACK=1; (unset DO_NOT_TRACK; $word; npx e2e run)"
 done
-expect_telemetry_both deny '(export DO_NOT_TRACK=1; [[ -z $sep || "(" == $sep ]]); npx e2e run'
+expect_telemetry_both deny '(export DO_NOT_TRACK=1; "("); npx e2e run'
 expect_telemetry_both deny 'env ${OPTS:---chdir /tmp} npx e2e run'
 expect_telemetry_both deny 'npx ${FLAGS:-} e2e run'
 expect_telemetry_both deny 'npx "${FLAGS:-}" e2e run'
@@ -505,6 +505,13 @@ expect_telemetry_both deny 'npx ${CI:+--yes }${CLI:-e2e} run'
 expect_telemetry_both deny '"${PREFIX:-}e2e" run'
 expect_telemetry_both deny 'echo ${CI:+Build }#42; npx e2e run'
 expect_telemetry_both deny 'echo v#1; npx e2e run'
+expect_telemetry_both allow 'if [[ -n "$CI" && "${SUITE:-e2e}" == "e2e" ]]; then echo browser; fi'
+expect_telemetry_both allow $'if [[ -n "$CI" &&\n  e2e == "$SUITE" ]]; then echo browser; fi'
+expect_telemetry_both allow '[[ $SUITE =~ ^(unit|e2e)$ || ( e2e == $SUITE ) ]]'
+expect_telemetry_both deny '[[ -n $CI && ( -z $SUITE ) ]] 2>/dev/null && npx e2e run'
+expect_telemetry_both deny $'[[ -n $CI || -n $SUITE ]]\nnpx e2e run'
+expect_telemetry_both deny 'echo "$([[ -n $CI && ( -z $SUITE ) ]] && npx e2e run)"'
+expect_telemetry_both deny '[[ -n $CI && -n $(npx e2e list) ]]'
 expect_telemetry_both allow 'echo ${CI:+Build } #42; npx e2e run'
 expect_telemetry_both allow 'npx "prettier${CI:+@3}" tests/e2e'
 expect_telemetry_both allow 'npx --cache "${CI:+/tmp/cache}" prettier tests/e2e'
