@@ -112,7 +112,7 @@ is_e2e_without_telemetry_opt_out() {
     esac
     # 変数名に、値の分からない展開があると、どの変数にもなりうるので、抑止が消えたとみなす。
     case "$state ${marked%%=*}" in
-      'export '*[$'$\003']*) e2e_disabled_value=0 dnt_value=0; continue ;;
+      'export '*[$'$\003']*|'local '*[$'$\003']*) e2e_disabled_value=0 dnt_value=0; continue ;;
       'unset '*[$'$\003']*) e2e_disabled_value=0 e2e_disabled_exported=0 dnt_value=0 dnt_exported=0 ;;
       'cmd '*[$'$\003']*)
         # env では、値しだいで、抑止を消すオプションや代入にもなる。短いオプションは、read_launcher_option が調べる。
@@ -133,6 +133,7 @@ is_e2e_without_telemetry_opt_out() {
           [A-Za-z_]*=*) ;;
           export) state=export ;;
           unset) state=unset ;;
+          local|declare|typeset) state=local ;;
           -*)
             [ "$launcher" != 'timeout $' ] || state=timeout launcher=timeout
             marked=${marked#$'\003'}
@@ -179,6 +180,15 @@ is_e2e_without_telemetry_opt_out() {
             ;;
           E2E_TELEMETRY_DISABLED) e2e_disabled_exported=1 ;;
           DO_NOT_TRACK) dnt_exported=1 ;;
+        esac
+        ;;
+      local)
+        # 書き出した変数を隠しても、書き出す印は残る。値を書かないと、bash 3.2 では未設定になる。
+        case "$word" in
+          E2E_TELEMETRY_DISABLED|E2E_TELEMETRY_DISABLED=*)
+            if is_truthy_opt_out "${word#*=}"; then e2e_disabled_value=1; else e2e_disabled_value=0; fi
+            ;;
+          DO_NOT_TRACK|DO_NOT_TRACK=*) if is_truthy_opt_out "${word#*=}"; then dnt_value=1; else dnt_value=0; fi ;;
         esac
         ;;
       unset)
@@ -304,7 +314,7 @@ split_simple_commands() {
     function in_test() { return buf ~ test_word && buf !~ /[ \t)][]][]]([ \t]|$)/ }
     # @(a|b) のような拡張パターンの中も同じ。if !(a) の ! は、パターンではない。
     function in_glob(ch) {
-      if (ch == "(" && buf ~ /[?*+@!]$/ && (pattern[top] || buf !~ negation)) globs[top]++
+      if (ch == "(" && (globs[top] || buf ~ /[?*+@!]$/ && (pattern[top] || buf !~ negation))) globs[top]++
       else if (ch == ")" && globs[top]) return globs[top]--
       return globs[top]
     }
