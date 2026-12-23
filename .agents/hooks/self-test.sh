@@ -562,6 +562,16 @@ expect_telemetry_both allow $'e2e () {\n  npm run test:e2e:run -- "$@"\n}'
 expect_telemetry_both allow 'args=(); { export DO_NOT_TRACK=1; }; npx e2e run'
 expect_telemetry_both deny 'f() { args=(a b); export DO_NOT_TRACK=1; }; npx e2e run'
 expect_telemetry_both deny 'args=(a b) n=1; npx e2e run'
+# 配列の要素と case のパターンは、[[ や case と書いても、コマンドの始まりではない。
+for word in "'[['" "'[[' x" 'case x in' '! {' 'function x'; do
+  expect_telemetry_both deny "words=($word a); npx e2e guide"
+  expect_telemetry_both deny "words=("$'\n'"  $word"$'\n'"  a"$'\n'"); npx e2e guide"
+  expect_telemetry_both allow "words=($word a); DO_NOT_TRACK=1 npx e2e guide"
+done
+expect_telemetry_both deny "case \$1 in '[[') npx e2e guide ;; esac"
+expect_telemetry_both deny "case \$1 in a|'[['|b) ;; *) npx e2e guide ;; esac"
+expect_telemetry_both allow "case \$1 in a|'[['|e2e) echo test ;; esac"
+expect_telemetry_both allow 'files=(!(e2e|dist)); echo "${files[@]}"'
 # 拡張パターンの ( ) と | は、コマンドを区切らない。
 for mark in '?' '*' '+' '@' '!'; do
   expect_telemetry_both allow "ls tests/$mark(unit|e2e)/*.ts"
@@ -583,29 +593,24 @@ expect_telemetry_both deny 'case $1 in !(e2e)) npx e2e run ;; esac'
 expect_telemetry_both deny 'echo $((2*(1<<3)))|npx e2e run'
 expect_telemetry_both deny '(ms=$((1000*(1 << (n-1)))); export DO_NOT_TRACK=1); npx e2e guide'
 expect_telemetry_both allow '(export DO_NOT_TRACK=1; ms=$((1000*(1 << (n-1)))); npx e2e run)'
-# local や declare が抑止の変数に触れた後は、値も書き出し方も分からないので、起動の直前に書いた抑止だけを認める。
+# 宣言のコマンドが抑止の変数に触れた後は、値も、書き出し方も、代入できるかも分からないので、env で渡した抑止だけを認める。
 for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
-  for keyword in local declare typeset; do
+  for keyword in local declare typeset readonly 'declare -r'; do
     for value in '="$CI"' '=' '=0' '=1' ''; do
       expect_telemetry_both deny "export $name=1; f() { $keyword $name$value; npx e2e \"\$@\"; }; f guide"
       expect_telemetry_both deny "f() { $keyword $name$value; export $name=1; npx e2e \"\$@\"; }; f guide"
-      expect_telemetry_both allow "f() { $keyword $name$value; $name=1 npx e2e \"\$@\"; }; f guide"
+      expect_telemetry_both deny "f() { $keyword $name$value; $name=1 npx e2e \"\$@\"; }; f guide"
+      expect_telemetry_both allow "f() { $keyword $name$value; env $name=1 npx e2e \"\$@\"; }; f guide"
     done
-    expect_telemetry_both deny "export $name=1; f() { $keyword \"\$1\"; npx e2e guide; }; f $name"
+    expect_telemetry_both deny "f() { $keyword \"\$1\"; export $name=1; npx e2e guide; }; f $name"
+    expect_telemetry_both allow "f() { $keyword \"\$1\"; env $name=1 npx e2e guide; }; f $name"
     expect_telemetry_both allow "export $name=1; f() { $keyword args=\"\$*\"; npx e2e guide; }; f"
     # 配列の後の語も、同じコマンドの引数。
     expect_telemetry_both deny "f() { $keyword -a args=(\"\$@\") $name=1; export $name; npx e2e \"\${args[@]}\"; }; f guide"
     expect_telemetry_both deny "export $name=1; f() { $keyword args=("$'\n'"  a \$(date)"$'\n'") $name; npx e2e guide; }; f"
     expect_telemetry_both allow "export $name=1; f() { $keyword args=(\"\$@\") rc; npx e2e \"\${args[@]}\"; }; f guide"
   done
-  for value in '="${CI:-0}"' '=' '=0' '=1'; do
-    expect_telemetry_both deny "export $name=1; f() { readonly $name$value; npx e2e guide; }; f"
-  done
-  expect_telemetry_both deny "readonly $name=1; npx e2e guide"
-  expect_telemetry_both deny "readonly $name=0; export $name=1; npx e2e guide"
-  expect_telemetry_both deny "export $name=1; readonly \"\$1\"; npx e2e guide"
-  # 値を変えない使い方。
-  expect_telemetry_both allow "export $name=1; readonly $name; npx e2e guide"
+  # 値を表示するだけのオプション。
   expect_telemetry_both allow "export $name=1; declare -p $name; npx e2e guide"
   expect_telemetry_both allow "export $name=1; typeset -p $name; npx e2e guide"
 done
