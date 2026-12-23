@@ -55,7 +55,7 @@ drop_inherited() {
   case "$1" in
     E2E_TELEMETRY_DISABLED) e2e_disabled=0 ;;
     DO_NOT_TRACK) dnt=0 ;;
-    *'$'*) e2e_disabled=0 dnt=0 ;;
+    *[$'$\003']*) e2e_disabled=0 dnt=0 ;;
   esac
 }
 
@@ -73,7 +73,7 @@ read_launcher_option() {
       while [ -n "$rest" ]; do
         case "$launcher -${rest:0:1}" in
           'command -v'|'command -V') return 1 ;;
-          'env -i'|'exec -c') e2e_disabled=0 dnt=0 ;;
+          'env -i'|'env -'[$'$\003']|'exec -c') e2e_disabled=0 dnt=0 ;;
           'env -u')
             drop_inherited "${rest:1}"
             [ -n "${rest:1}" ] || state=env_unset
@@ -92,36 +92,30 @@ read_launcher_option() {
 
 # 単純コマンド 1 つ分の単語を受け取り、テレメトリ抑止なしで e2e / e2e-web CLI を直接起動するなら 0 を返す。
 is_e2e_without_telemetry_opt_out() {
-  local state=cmd launcher='' word e2e_disabled dnt
+  local state=cmd launcher='' unsure='' word marked e2e_disabled dnt
   local assigned_e2e_disabled="$e2e_disabled_value" assigned_dnt="$dnt_value"
   e2e_disabled=$((e2e_disabled_value & e2e_disabled_exported)) dnt=$((dnt_value & dnt_exported))
   for word in "$@"; do
     # リダイレクトはコマンドのどこにでも書ける。
     case "$word" in '>'*) continue ;; esac
-    # 変数名に展開があると、どの変数にもなりうるので、抑止が消えたとみなす。
-    case "$state ${word%%=*}" in
-      'export '*[$'$\003\004']*) e2e_disabled_value=0 dnt_value=0; continue ;;
-      'unset '*[$'$\003\004']*)
-        e2e_disabled_value=0 e2e_disabled_exported=0 dnt_value=0 dnt_exported=0
-        continue
-        ;;
-      'env_unset '*[$'$\003\004']*) e2e_disabled=0 dnt=0 state=cmd; continue ;;
-      'cmd '*[$'$\004']*)
-        # env では、値しだいで、抑止を消すオプションや代入にもなる。
-        case "$launcher $word" in
-          'env '-*'$'*) ;;
-          'env '*=*|'env -'*|'env '$'\004'-*) e2e_disabled=0 dnt=0 ;;
-        esac
-        ;;
-    esac
+    marked="$word"
     case "$word" in
-      *[$'\003\004']*)
-        word=${word//[$'\003\004']/}
+      *$'\003'*)
+        word=${word//$'\003'/}
         case "$word" in
           '') word='$' ;;
           # 展開した値の中の代入は、抑止と認めない。
           [A-Za-z_]*=*) word="${word%%=*}=" ;;
         esac
+        ;;
+    esac
+    # 変数名に、値の分からない展開があると、どの変数にもなりうるので、抑止が消えたとみなす。
+    case "$state ${marked%%=*}" in
+      'export '*[$'$\003']*) e2e_disabled_value=0 dnt_value=0 ;;
+      'unset '*[$'$\003']*) e2e_disabled_value=0 e2e_disabled_exported=0 dnt_value=0 dnt_exported=0 ;;
+      'cmd '*[$'$\003']*)
+        # env では、値しだいで、抑止を消すオプションや代入にもなる。短いオプションは、read_launcher_option が調べる。
+        case "$launcher $marked" in 'env '*=*|'env --'*|'env '$'\003'-*) e2e_disabled=0 dnt=0 ;; esac
         ;;
     esac
     case "$state" in
@@ -140,10 +134,14 @@ is_e2e_without_telemetry_opt_out() {
           unset) state=unset ;;
           -*)
             [ "$launcher" != 'timeout $' ] || state=timeout launcher=timeout
-            [ -n "$launcher" ] && read_launcher_option "$word" || return 1
+            marked=${marked#$'\003'}
+            [ -n "$launcher" ] && read_launcher_option "$marked" || return 1
             ;;
           # $( ) だけの語は、空にも、オプションにも、npx にも展開されうる。env では、-i かもしれない。
-          '$') [ "$launcher" != env ] || e2e_disabled=0 dnt=0 ;;
+          '$')
+            unsure=1
+            [ "$launcher" != env ] || e2e_disabled=0 dnt=0
+            ;;
           env|*/env|command|exec|nohup|*/nohup|time|*/time) launcher="${word##*/}" ;;
           timeout|*/timeout|gtimeout|*/gtimeout) state=timeout launcher=timeout ;;
           if|then|elif|else|do|while|until|'!'|'{') ;;
@@ -187,7 +185,7 @@ is_e2e_without_telemetry_opt_out() {
           DO_NOT_TRACK) dnt_value=0 dnt_exported=0 ;;
         esac
         ;;
-      env_unset) drop_inherited "$word"; state=cmd ;;
+      env_unset) drop_inherited "$marked"; state=cmd ;;
       launcher_opt_val) if [ "$launcher" = timeout ]; then state=timeout; else state=cmd; fi ;;
       npm)
         case "$word" in
@@ -215,15 +213,19 @@ is_e2e_without_telemetry_opt_out() {
       npx_opt_val) state=npx ;;
     esac
   done
-  # コマンドのない代入は、シェルの変数を変える。
-  [ "$state" != cmd ] || [ -n "$launcher" ] || e2e_disabled_value="$assigned_e2e_disabled" dnt_value="$assigned_dnt"
+  if [ "$state" = cmd ] && [ -z "$launcher" ]; then
+    # コマンドのない代入は、シェルの変数を変える。$( ) がコマンドになるなら変えないので、どちらでも抑止するときだけ引き継ぐ。
+    [ -z "$unsure" ] || assigned_e2e_disabled=$((assigned_e2e_disabled & e2e_disabled_value)) assigned_dnt=$((assigned_dnt & dnt_value))
+    e2e_disabled_value="$assigned_e2e_disabled" dnt_value="$assigned_dnt"
+  fi
   return 1
 }
 
 # 引用符と heredoc の中の文言（`npx e2e` など）をコマンドと誤検出しないよう、シェルの入れ子をたどって
 # 単純コマンドごとに 1 行で出力する。サブシェルとコマンド置換の前後には、( と ) だけの行を出力する。
-# 呼び出し元が単語に分けて読めるよう、引用した空白と > ( ) は . に、$( ) は $ に、$(( )) は 0 に、
-# リダイレクトは > で始まる 1 語に置き換える。${名前:+値} の値には \003 を、${名前:-値} のように別の値にもなるものには \004 を付ける。
+# 値しだいで変わるコマンドは、( の後に候補を並べ、候補ごとに | だけの行を、最後に & だけの行を出力する。
+# 呼び出し元が単語に分けて読めるよう、引用した空白と > ( ) | & は . に、$( ) は $ に、$(( )) は 0 に、
+# リダイレクトは > で始まる 1 語に置き換える。${名前:-値} のように、別の値にもなるものには \003 を付ける。
 split_simple_commands() {
   # macOS の awk は、UTF-8 のロケールでも substr で 1 バイトずつ切り出し、それを正規表現と比べると異常終了する。
   LC_ALL=C awk '
@@ -232,13 +234,14 @@ split_simple_commands() {
       top = 0
       case_word = "^[ \t]*((if|then|elif|else|while|until|do|time([ \t]+-p)?|!|[{])[ \t]+)*case[ \t]"
     }
-    # ${名前:+値} と ${名前:-} は空にもなるので、値がある場合とない場合の行を出力する。
+    # ${名前:+値} は空にもなるので、値がある場合とない場合の行を出力する。
     # 組み合わせが増えすぎないよう、6 つ目からは値がない場合だけにする。
     function print_variants(text, count,    start, end) {
       end = count < 5 ? index(text, "\002") : 0
       if (!end) {
         while (gsub(/\001[^\001\002]*\002/, "", text)) continue
         print text
+        if (varies) print "|"
         return
       }
       start = end
@@ -248,7 +251,12 @@ split_simple_commands() {
     }
     function flush() {
       # 配列の要素は、コマンドではない。
-      if (buf != "" && !array[top]) print_variants(buf, 0)
+      if (buf != "" && !array[top]) {
+        varies = index(buf, "\002")
+        if (varies) print "("
+        print_variants(buf, 0)
+        if (varies) print "&"
+      }
       buf = ""
     }
     # case のパターンはコマンドではなく、その ) は ( を閉じない。
@@ -268,12 +276,12 @@ split_simple_commands() {
     }
     function starts_word() { return buf == "" || substr(buf, length(buf) - 1) ~ /[ \t\001]$|[ \t]\002$/ }
     # 空の引用も 1 つの引数なので、語として残す。
-    function leave_quote() { if (starts_word()) buf = buf (replaced[top] ? replaced[top] : "."); top-- }
+    function leave_quote() { if (starts_word()) buf = buf (replaced[top] ? "\003" : "."); top-- }
     function enter_commands(closer, rest) {
       print "("
       enter(closer)
       outer[top] = rest
-      replaced[top] = ""
+      replaced[top] = 0
       pattern[top] = 0
       array[top] = 0
       # 計算式の << は heredoc ではない。
@@ -286,8 +294,8 @@ split_simple_commands() {
       buf = outer[top--]
     }
     function add_quoted(ch, escaped) {
-      if (ch ~ /[ \t>()]/) ch = unquoted[top] && !escaped && ch ~ /[ \t]/ ? " " : "."
-      if (replaced[top] && ch != " " && starts_word()) buf = buf replaced[top]
+      if (ch ~ /[ \t>()|&]/) ch = unquoted[top] && !escaped && ch ~ /[ \t]/ ? " " : "."
+      if (replaced[top] && ch != " " && starts_word()) buf = buf "\003"
       buf = buf ch
     }
     function skip(chars) { while (substr(line, i + 1, 1) ~ chars) i++ }
@@ -296,19 +304,16 @@ split_simple_commands() {
       if (ch == "$" && substr(line, i + 1, 1) == "{") {
         name = substr(line, i + 2, 64)
         # ${名前:+値} と ${名前:-値} は、値に置き換えて読む。代入の中では、文字どおりの抑止と区別できないので置き換えない。
-        first = starts_word()
-        if (kind[top] != "<<" && name ~ /^[A-Za-z0-9_]+:?[-+=]/ && (first || buf !~ /=[^ \t]*$/)) {
+        if (kind[top] != "<<" && name ~ /^[A-Za-z0-9_]+:?[-+=]/ && buf !~ /=[^ \t]*$/) {
           sub(/[-+=].*/, "", name)
           i += length(name) + 2
-          splits = in_commands || unquoted[top]
           enter("}")
-          unquoted[top] = splits
+          unquoted[top] = in_commands || unquoted[top - 1]
           optional[top] = substr(line, i, 1) == "+"
-          replaced[top] = optional[top] && replaced[top] != "\004" ? "\003" : "\004"
-          # 引用した値と語の途中の値は、空でも語が残る。
-          if (!first || !splits) buf = buf replaced[top]
+          # ${名前:+値} は、値があるかないかのどちらかなので、文字どおりに読める。引用したものは、空でも語が残る。
+          if (!optional[top] || !unquoted[top]) replaced[top] = 1
+          if (replaced[top]) buf = buf "\003"
           if (optional[top]) buf = buf "\001"
-          else if (first && splits && substr(line, i + 1, 1) == "}") buf = buf "\001$\002"
         } else {
           i++
           buf = buf "$"
@@ -349,7 +354,7 @@ split_simple_commands() {
       # Windows の jq.exe は改行を CRLF で出力する。
       sub(/\r$/, "", line)
       # 展開した値の印と区別する。\001 と \002 は、空になりうる範囲を囲む。
-      gsub(/[\001-\004]/, "", line)
+      gsub(/[\001-\003]/, "", line)
       if (kind[top] == "<<" && !continued) {
         if (strip[body[top]]) sub(/^\t+/, "", line)
         closer = delimiter[body[top]]
@@ -427,18 +432,20 @@ split_simple_commands() {
   '
 }
 
-scopes=''
+# 引き継ぐ状態を 4 桁で表したもの。
+restore() { e2e_disabled_value="${1:0:1}" e2e_disabled_exported="${1:1:1}" dnt_value="${1:2:1}" dnt_exported="${1:3:1}"; }
+scopes='' common=1111
 while read -r -a words; do
   # bash 3.2 は set -u のもとで空の配列を未定義とみなす。
   [ "${#words[@]}" -gt 0 ] || continue
-  # サブシェルの中の変更は、外に引き継がれない。
+  inherited="$e2e_disabled_value$e2e_disabled_exported$dnt_value$dnt_exported"
   case "${words[0]}" in
-    '(') scopes="$e2e_disabled_value$e2e_disabled_exported$dnt_value$dnt_exported$scopes"; continue ;;
-    ')')
-      e2e_disabled_value="${scopes:0:1}" e2e_disabled_exported="${scopes:1:1}"
-      dnt_value="${scopes:2:1}" dnt_exported="${scopes:3:1}" scopes="${scopes:4}"
-      continue
-      ;;
+    '(') scopes="$inherited$scopes"; continue ;;
+    # サブシェルの中の変更は、外に引き継がれない。
+    ')') restore "$scopes"; scopes="${scopes:4}"; continue ;;
+    # どの候補も同じ状態から判定し、すべての候補で成り立つ状態だけを引き継ぐ。
+    '|') printf -v common '%04o' $((8#$common & 8#$inherited)); restore "$scopes"; continue ;;
+    '&') restore "$common"; common=1111 scopes="${scopes:4}"; continue ;;
   esac
   if is_e2e_without_telemetry_opt_out "${words[@]}"; then
     deny 'Blocked: e2e CLI を直接実行するときは E2E_TELEMETRY_DISABLED=1 を付けるか npm run test:e2e / npm run test:e2e:run を使ってください。'
