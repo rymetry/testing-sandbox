@@ -5,7 +5,7 @@ output=exit-code
 # 配列は、シェルなら -c に渡すスクリプトを、それ以外は引数の境界を保った文字列を判定する。
 command_filter='.tool_input.command | if type != "array" then .
   elif (.[0] | test("(^|[/\\\\])(ba|da|z)?sh([.]exe)?$")) then
-    map(select(. != "--")) | .[(map(test("^-[a-zA-Z]*c[a-zA-Z]*$")) | index(true)) + 1]
+    (map(select(. != "--")) | .[(map(test("^-[a-zA-Z]*c[a-zA-Z]*$")) | index(true) // length) + 1]) // @sh
   else @sh end'
 if [ "${1:-}" = --json-decision ]; then
   output=json
@@ -93,11 +93,12 @@ is_e2e_without_telemetry_opt_out() {
     case "$word" in
       # リダイレクトはコマンドのどこにでも書ける。
       '>'*) continue ;;
-      # 展開した値から起動名とオプションは読むが、抑止は値しだいなので、代入の値と export する名前は数えない。
-      =[A-Za-z_]*=*) word="${word#=}" word="${word%%=*}=" ;;
+      # 展開した値から起動名とオプションは読むが、抑止は値しだいなので、代入の値は数えない。
       =*)
-        [ "$state" != export ] || continue
-        word="${word#=}"
+        if [ "$state" != export ]; then
+          word="${word#=}"
+          case "$word" in [A-Za-z_]*=*) word="${word%%=*}=" ;; esac
+        fi
         ;;
     esac
     case "$state" in
@@ -129,8 +130,9 @@ is_e2e_without_telemetry_opt_out() {
             [ "$e2e_disabled" = 0 ] && [ "$dnt" = 0 ] && return 0
             return 1
             ;;
+          */*) return 1 ;;
           # timeout の直後の $( ) がオプションなら、その次が制限時間。
-          [0-9]*|'$'*) [ "$launcher" = 'timeout $' ] && launcher=timeout || return 1 ;;
+          [0-9.]*|'$'*) [ "$launcher" = 'timeout $' ] && launcher=timeout || return 1 ;;
           *) return 1 ;;
         esac
         ;;
@@ -154,6 +156,9 @@ is_e2e_without_telemetry_opt_out() {
             ;;
           E2E_TELEMETRY_DISABLED) e2e_disabled_exported=1 ;;
           DO_NOT_TRACK) dnt_exported=1 ;;
+          # 展開した値の中の代入。値が空なら export されない。
+          =E2E_TELEMETRY_DISABLED=*) e2e_disabled_value=0 ;;
+          =DO_NOT_TRACK=*) dnt_value=0 ;;
         esac
         ;;
       unset)
@@ -197,8 +202,8 @@ is_e2e_without_telemetry_opt_out() {
 
 # 引用符と heredoc の中の文言（`npx e2e` など）をコマンドと誤検出しないよう、シェルの入れ子をたどって
 # 単純コマンドごとに 1 行で出力する。サブシェルとコマンド置換の前後には、( と ) だけの行を出力する。
-# 呼び出し元が単語に分けて読めるよう、引用した空白と > ( ) は . に、$( ) は $ に、リダイレクトは > で始まる 1 語に、
-# ${名前:+値} などの値は = で始まる語に置き換える。
+# 呼び出し元が単語に分けて読めるよう、引用した空白と > ( ) は . に、$( ) は $ に、$(( )) は 0 に、
+# リダイレクトは > で始まる 1 語に、${名前:+値} などの値は = で始まる語に置き換える。
 split_simple_commands() {
   # macOS の awk は、UTF-8 のロケールでも substr で 1 バイトずつ切り出し、それを正規表現と比べると異常終了する。
   LC_ALL=C awk '
@@ -210,7 +215,7 @@ split_simple_commands() {
     function flush(    without) {
       # 配列の要素は、コマンドではない。
       if (buf != "" && !array[top]) {
-        # ${名前:+値} は空にもなるので、値のない行も出力する。
+        # ${名前:+値} と ${名前:-} は空にもなるので、値のない行も出力する。
         without = buf
         while (gsub(/\001[^\001\002]*\002/, "", without)) continue
         if (without != buf) print without
@@ -263,7 +268,7 @@ split_simple_commands() {
     function enter_expansion(ch) {
       if (ch == "$" && substr(line, i + 1, 1) == "{") {
         name = substr(line, i + 2, 64)
-        # 語の先頭の ${名前:+値} と ${名前:-値} は、値に置き換えて読む。
+        # 語の先頭の ${名前:+値} と ${名前:-値} は、値に置き換えて読む。${名前:-} は、空か 1 語になる。
         if (starts_word() && kind[top] != "<<" && name ~ /^[A-Za-z0-9_]+:?[-+=]/) {
           sub(/[-+=].*/, "", name)
           i += length(name) + 2
@@ -273,6 +278,7 @@ split_simple_commands() {
           unquoted[top] = splits
           optional[top] = substr(line, i, 1) == "+"
           if (optional[top]) buf = buf "\001"
+          else if (splits && substr(line, i + 1, 1) == "}") buf = buf "\001$\002"
         } else {
           i++
           buf = buf "$"
@@ -282,7 +288,8 @@ split_simple_commands() {
       }
       if (ch == "$" && substr(line, i + 1, 1) == "(") { i++; ch = ")" }
       else if (ch != "`") return 0
-      enter_commands(ch, buf "$")
+      # 計算式の値は、必ず数字になる。
+      enter_commands(ch, buf (ch == ")" && substr(line, i + 1, 1) == "(" ? "0" : "$"))
       return 1
     }
     function read_heredoc_delimiter(    ch, quote) {
