@@ -45,6 +45,45 @@ is_truthy_opt_out() {
 e2e_disabled_value=0 e2e_disabled_exported=0
 dnt_value=0 dnt_exported=0
 
+# 以下の 2 つは、is_e2e_without_telemetry_opt_out の変数を変える。
+drop_inherited() {
+  case "$1" in
+    E2E_TELEMETRY_DISABLED) e2e_disabled=0 ;;
+    DO_NOT_TRACK) dnt=0 ;;
+  esac
+}
+
+# env など、別のコマンドを起動するコマンドのオプションを 1 語読む。何も起動しないなら 1 を返す。
+read_launcher_option() {
+  local rest="${1#-}"
+  case "$1" in
+    -|--ignore-environment) e2e_disabled=0 dnt=0 ;;
+    --unset=*) drop_inherited "${1#*=}" ;;
+    --unset) state=env_unset ;;
+    --argv0|--chdir|--kill-after|--signal|--format|--output) state=launcher_opt_val ;;
+    --*) ;;
+    *)
+      # -iv のようにまとめた短いオプション。値を取るものは、残りの文字か次の語を値にする。
+      while [ -n "$rest" ]; do
+        case "$launcher -${rest:0:1}" in
+          'command -v'|'command -V') return 1 ;;
+          'env -i'|'exec -c') e2e_disabled=0 dnt=0 ;;
+          'env -u')
+            drop_inherited "${rest:1}"
+            [ -n "${rest:1}" ] || state=env_unset
+            break
+            ;;
+          'env -'[aCP]|'exec -a'|'time -'[fo]|'timeout -'[ks])
+            [ -n "${rest:1}" ] || state=launcher_opt_val
+            break
+            ;;
+        esac
+        rest="${rest:1}"
+      done
+      ;;
+  esac
+}
+
 # 単純コマンド 1 つ分の単語を受け取り、テレメトリ抑止なしで e2e / e2e-web CLI を直接起動するなら 0 を返す。
 is_e2e_without_telemetry_opt_out() {
   local state=cmd launcher='' word e2e_disabled dnt
@@ -53,6 +92,12 @@ is_e2e_without_telemetry_opt_out() {
   for word in "$@"; do
     # リダイレクトはコマンドのどこにでも書ける。
     case "$word" in '>'*) continue ;; esac
+    if [ "$state" = launcher_opts ]; then
+      case "$word" in -*) read_launcher_option "$word" || return 1; continue ;; esac
+      state=cmd
+      # timeout は、制限時間の次に実行するコマンドを書く。
+      [ "$launcher" != timeout ] || continue
+    fi
     case "$state" in
       cmd)
         case "$word" in
@@ -67,19 +112,11 @@ is_e2e_without_telemetry_opt_out() {
           [A-Za-z_]*=*) ;;
           export) state=export ;;
           unset) state=unset ;;
-          -i|-) e2e_disabled=0; dnt=0 ;;
-          -u|--unset) state=env_unset ;;
-          -uE2E_TELEMETRY_DISABLED|--unset=E2E_TELEMETRY_DISABLED) e2e_disabled=0 ;;
-          -uDO_NOT_TRACK|--unset=DO_NOT_TRACK) dnt=0 ;;
-          -C|-S|-P|-f|-o|--chdir|--split-string) state=env_opt_val ;;
-          # command -v は、コマンドの場所を調べるだけ。
-          -*[vV]*) [ "$launcher" != command ] || return 1 ;;
-          -*) ;;
           # コマンド置換だけの語は、空にも npx にも展開されうる。
           .) ;;
-          timeout|*/timeout|gtimeout|*/gtimeout) state=timeout ;;
-          env|*/env|command|exec|nohup|*/nohup) launcher="$word" ;;
-          time|*/time|if|then|elif|else|do|while|until|'!'|'{') ;;
+          env|*/env|command|exec|nohup|*/nohup|time|*/time|timeout|*/timeout) state=launcher_opts launcher="${word##*/}" ;;
+          gtimeout|*/gtimeout) state=launcher_opts launcher=timeout ;;
+          if|then|elif|else|do|while|until|'!'|'{') ;;
           npx|*/npx) state=npx ;;
           npm|*/npm) state=npm ;;
           e2e|*/e2e|e2e-web|*/e2e-web)
@@ -91,7 +128,6 @@ is_e2e_without_telemetry_opt_out() {
         ;;
       export)
         case "$word" in
-          -*) ;;
           E2E_TELEMETRY_DISABLED=*)
             if is_truthy_opt_out "${word#*=}"; then e2e_disabled_value=1; else e2e_disabled_value=0; fi
             e2e_disabled_exported=1
@@ -106,19 +142,12 @@ is_e2e_without_telemetry_opt_out() {
         ;;
       unset)
         case "$word" in
-          -*) ;;
           E2E_TELEMETRY_DISABLED) e2e_disabled_value=0 e2e_disabled_exported=0 ;;
           DO_NOT_TRACK) dnt_value=0 dnt_exported=0 ;;
         esac
         ;;
-      env_unset)
-        case "$word" in
-          E2E_TELEMETRY_DISABLED) e2e_disabled=0 ;;
-          DO_NOT_TRACK) dnt=0 ;;
-        esac
-        state=cmd
-        ;;
-      env_opt_val) state=cmd ;;
+      env_unset) drop_inherited "$word"; state=launcher_opts ;;
+      launcher_opt_val) state=launcher_opts ;;
       npm)
         case "$word" in
           --prefix|-C|--userconfig|--cache|--loglevel|--registry|--workspace|-w) state=npm_opt_val ;;
@@ -128,21 +157,9 @@ is_e2e_without_telemetry_opt_out() {
         esac
         ;;
       npm_opt_val) state=npm ;;
-      timeout)
-        case "$word" in
-          -k|--kill-after|-s|--signal) state=timeout_opt_val ;;
-          -*) ;;
-          # 制限時間の次が、実行するコマンド。
-          *) state=cmd ;;
-        esac
-        ;;
-      timeout_opt_val) state=timeout ;;
       npx)
         case "$word" in
-          -p|--package|-c|--call|--prefix|-C|--userconfig|--cache|--loglevel|--registry|--workspace|-w)
-            state=npx_opt_val
-            ;;
-          --) state=npx_cmd ;;
+          -p|--package|--prefix|-C|--userconfig|--cache|--loglevel|--registry|--workspace|-w) state=npx_opt_val ;;
           -*) ;;
           e2e|*/e2e|e2e-web|*/e2e-web|e2e@*|@e2e-dev/web|@e2e-dev/web@*)
             [ "$e2e_disabled" = 0 ] && [ "$dnt" = 0 ] && return 0
@@ -152,15 +169,6 @@ is_e2e_without_telemetry_opt_out() {
         esac
         ;;
       npx_opt_val) state=npx ;;
-      npx_cmd)
-        case "$word" in
-          e2e|*/e2e|e2e-web|*/e2e-web|e2e@*|@e2e-dev/web|@e2e-dev/web@*)
-            [ "$e2e_disabled" = 0 ] && [ "$dnt" = 0 ] && return 0
-            return 1
-            ;;
-          *) return 1 ;;
-        esac
-        ;;
     esac
   done
   # コマンドのない代入は、シェルの変数を変える。
@@ -175,13 +183,16 @@ split_simple_commands() {
   # macOS の awk は、UTF-8 のロケールでも substr で 1 バイトずつ切り出し、それを正規表現と比べると異常終了する。
   LC_ALL=C awk '
     # 開いている引用符や括弧を、閉じる文字で kind に積む。1 文字で閉じない $\047 \047 と heredoc の本文は、2 文字で表す。
+    BEGIN {
+      top = 0
+      case_word = "^[ \t]*((if|then|elif|else|while|until|do|time|!|[{])[ \t]+)*case[ \t]+[^ \t]+"
+    }
     function flush() { if (buf != "") print buf; buf = "" }
     # case のパターンはコマンドではなく、その ) は ( を閉じない。
     function track_case() {
       if (pattern[top]) {
         if (buf ~ /^[ \t]*esac$/) pattern[top] = 0
-      } else if (substr(buf, length(buf) - 2) ~ /^[ \t]in$/ && \
-          buf ~ /^[ \t]*((if|then|elif|else|while|until|do|time|!|[{])[ \t]+)*case[ \t]+[^ \t]+[ \t]+in$/) {
+      } else if (substr(buf, length(buf) - 2) ~ /^[ \t]in$/ && buf ~ (case_word "[ \t]+in$")) {
         buf = ""
         pattern[top] = 1
       }
@@ -226,8 +237,6 @@ split_simple_commands() {
       strip[heredocs] = substr(line, i, 1) == "-"
       if (strip[heredocs]) i++
       while (substr(line, i, 1) ~ /[ \t]/) i++
-      delimiter[heredocs] = ""
-      literal[heredocs] = 0
       for (; i <= len; i++) {
         ch = substr(line, i, 1)
         if (quote == "" && ch ~ /[ \t;&|()<>`]/) break
@@ -310,7 +319,8 @@ split_simple_commands() {
       if (continued) next
       if (kind[top] == "" || kind[top] ~ /[)`]/) {
         track_case()
-        flush()
+        # case の in は、次の行にも書ける。
+        if (buf ~ (case_word "[ \t]*$")) buf = buf " "; else flush()
         enter_heredoc()
       } else if (kind[top] != "<<") {
         buf = buf "."
