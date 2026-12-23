@@ -234,7 +234,7 @@ expect_telemetry_both allow 'case $layer in unit|e2e) npm test ;& ui|e2e) npm ru
 expect_telemetry_both allow $'case\t$layer\tin\t(\tunit\t|\te2e\t)\tnpm\ttest\t;;\n\tesac'
 case_e2e='case $layer in unit|e2e) npm test ;; esac'
 expect_telemetry_both allow "if $case_e2e; then $case_e2e; elif $case_e2e; then :; else $case_e2e; fi"
-expect_telemetry_both allow "while $case_e2e; do $case_e2e; done; until ! $case_e2e; do { $case_e2e; }; done; time $case_e2e"
+expect_telemetry_both allow "while $case_e2e; do $case_e2e; done; until ! $case_e2e; do { $case_e2e; }; done; time $case_e2e; time -p $case_e2e"
 for separator in ';' '|' '&' '</dev/null;' '>/dev/null;'; do
   expect_telemetry_both deny "case \$a in 1) :;; esac$separator npx e2e run | tee e2e.log"
 done
@@ -246,6 +246,9 @@ expect_telemetry_both allow '[[ -d tests/unit && -d tests/e2e ]] && npm run test
 expect_telemetry_both deny $'export DO_NOT_TRACK=1\n(\n  unset DO_NOT_TRACK\n  case $a in\n    1) case $b in 2) : ;; esac ;;\n    3) npx e2e run ;;\n  esac\n)'
 expect_telemetry_both deny '(export DO_NOT_TRACK=1; case $a in 1) :; esac); npx e2e run'
 expect_telemetry_both allow 'export DO_NOT_TRACK=1; closers=(")" "]"); npx e2e run'
+expect_telemetry_both allow $'dirs=(tests/e2e tests/unit)\ndirs+=(\n  tests/e2e # it\'s\n  tests/e2e\n)'
+expect_telemetry_both deny 'out=($(npx e2e list))'
+expect_telemetry_both deny 'dirs=(tests/e2e); (npx e2e run)'
 expect_telemetry_both deny 'npx --prefix $(pwd) e2e run'
 expect_telemetry_both deny 'npx e2e run tests/@(a|b).e2e.ts'
 expect_telemetry_both deny 'X=${Y:-a b} npx e2e run'
@@ -294,37 +297,55 @@ for option in --prefix -C --userconfig --cache --loglevel --registry --workspace
 done
 expect_telemetry_both deny 'npx -p tsx e2e run'
 expect_telemetry_both deny 'npx --package tsx e2e run'
-expect_telemetry_both deny 'npx -c e2e'
+for call in '-c e2e' -c=e2e '--call e2e' --call=e2e; do
+  expect_telemetry_both deny "npx $call"
+done
+expect_telemetry_both allow 'npx --call=tsc'
+expect_telemetry_both deny 'npm exec -p e2e run'
+expect_telemetry_both deny 'npx $([ -n "$CI" ] && echo --no-install) e2e run'
+expect_telemetry_both deny 'npx ${CI:+--no-install} e2e run'
+expect_telemetry_both deny 'npm $([ -n "$CI" ] && echo --silent) exec e2e run'
+expect_telemetry_both deny 'npm ${CI:+--silent} exec e2e run'
+expect_telemetry_both allow 'npx $LINTER tests/e2e'
+expect_telemetry_both allow '. scripts/e2e'
+expect_telemetry_both allow '2to3 tests/e2e'
 expect_telemetry_both deny 'npm --silent exec e2e run'
-expect_telemetry_both allow 'export DO_NOT_TRACK=1; env --ignore-signal=PIPE npx e2e run'
-while IFS= read -r launcher; do
-  expect_telemetry_both deny "$launcher npx e2e run"
-done <<'EOF'
-/usr/bin/env CI=1
-env -v CI=1
-env -C .. --chdir ..
-env -a npx --argv0 npx
-env -S CI=1
-env -vP "$PATH"
-command --
-command -p
-command time -odev.time
-exec
-exec -a npx
-/usr/bin/nohup
-nohup timeout 300
-timeout --foreground -k 5 5m
-timeout --kill-after 5 5m
-timeout -s KILL 5m
-timeout --signal KILL 5m
-/usr/bin/timeout 300
-gtimeout 300
-/opt/homebrew/bin/gtimeout 300
-time -p
-/usr/bin/time -p
-/usr/bin/time -f %e --format %e
-/usr/bin/time -po time.txt --output time.txt
-EOF
+for launcher in 'env --ignore-signal=PIPE' 'env -unpm_config_cache' 'env -P./bin'; do
+  expect_telemetry_both allow "export DO_NOT_TRACK=1; $launcher npx e2e run"
+done
+for launcher in \
+  '/usr/bin/env CI=1' \
+  'env -v CI=1' \
+  'env $(true) -v CI=1' \
+  'env ${CI:+-v} CI=1' \
+  '${CI:+time -p}' \
+  'env -C .. --chdir ..' \
+  'env -a name --argv0 name' \
+  'env -S CI=1' \
+  'env -vP "$PATH"' \
+  'command --' \
+  'command -p' \
+  'command time -odev.time' \
+  exec \
+  'exec -a name' \
+  /usr/bin/nohup \
+  'nohup timeout 300' \
+  'timeout $((5 * 60))' \
+  'timeout $(true) 300' \
+  'timeout --foreground -k 5 $LIMIT' \
+  'timeout --kill-after 5 $LIMIT' \
+  'timeout -s KILL $LIMIT' \
+  'timeout --signal KILL $LIMIT' \
+  '/usr/bin/timeout 300' \
+  'gtimeout $LIMIT' \
+  '/opt/homebrew/bin/gtimeout 300' \
+  'time -p' \
+  '/usr/bin/time -p' \
+  '/usr/bin/time -f %e --format %e' \
+  '/usr/bin/time -po time.txt --output time.txt' \
+  '/usr/bin/time -otime.info'; do
+  expect_telemetry_both deny "$launcher e2e run"
+done
 for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
   for value in 1 true True TRUE; do
     expect_telemetry_both allow "$name=$value npx e2e run"
