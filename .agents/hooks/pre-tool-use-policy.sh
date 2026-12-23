@@ -100,12 +100,13 @@ is_e2e_without_telemetry_opt_out() {
     case "$word" in '>'*) continue ;; esac
     marked="$word"
     case "$word" in
-      *$'\003'*)
-        word=${word//$'\003'/}
+      *[$'\003\004']*)
+        marked=${word//$'\004'/}
+        word=${marked//$'\003'/}
         case "$word" in
-          '') word='$' ;;
-          # 展開した値の中の代入は、抑止と認めない。
-          [A-Za-z_]*=*) word="${word%%=*}=" ;;
+          '') word="${marked:+\$}" ;;
+          # 値の分からない展開の中の代入は、抑止と認めない。
+          [A-Za-z_]*=*) [ "$word" = "$marked" ] || word="${word%%=*}=" ;;
         esac
         ;;
     esac
@@ -225,7 +226,8 @@ is_e2e_without_telemetry_opt_out() {
 # 単純コマンドごとに 1 行で出力する。サブシェルとコマンド置換の前後には、( と ) だけの行を出力する。
 # 値しだいで変わるコマンドは、( の後に候補を並べ、候補ごとに | だけの行を、最後に & だけの行を出力する。
 # 呼び出し元が単語に分けて読めるよう、引用した空白と > ( ) | & は . に、$( ) は $ に、$(( )) は 0 に、
-# リダイレクトは > で始まる 1 語に置き換える。${名前:-値} のように、別の値にもなるものには \003 を付ける。
+# リダイレクトは > で始まる 1 語に置き換える。${名前:-値} のように、別の値にもなるものには \003 を、空でも引用で残る語には
+# \004 を付ける。
 split_simple_commands() {
   # macOS の awk は、UTF-8 のロケールでも substr で 1 バイトずつ切り出し、それを正規表現と比べると異常終了する。
   LC_ALL=C awk '
@@ -234,13 +236,16 @@ split_simple_commands() {
       top = 0
       case_word = "^[ \t]*((if|then|elif|else|while|until|do|time([ \t]+-p)?|!|[{])[ \t]+)*case[ \t]"
     }
+    function drop_optional(text) {
+      while (gsub(/\001[^\001\002]*\002/, "", text)) continue
+      return text
+    }
     # ${名前:+値} や ${名前:-} は空にもなるので、値がある場合とない場合の行を出力する。
     # 組み合わせが増えすぎないよう、6 つ目からは値がない場合だけにする。
     function print_variants(text, count,    start, end) {
       end = count < 5 ? index(text, "\002") : 0
       if (!end) {
-        while (gsub(/\001[^\001\002]*\002/, "", text)) continue
-        print text
+        print drop_optional(text)
         if (varies) print "|"
         return
       }
@@ -272,11 +277,11 @@ split_simple_commands() {
       kind[++top] = closer
       replaced[top] = replaced[top - 1]
       unquoted[top] = 0
-      optional[top] = 0
+      operator[top] = ""
     }
-    function starts_word() { return buf == "" || substr(buf, length(buf) - 1) ~ /[ \t\001]$|[ \t]\002$/ }
+    function starts_word() { return buf == "" || substr(buf, length(buf) - 1) ~ /[ \t]\002?$/ }
     # 空の引用も 1 つの引数なので、語として残す。
-    function leave_quote() { if (starts_word()) buf = buf (replaced[top] ? "\003" : "."); top-- }
+    function leave_quote() { if (starts_word() || substr(buf, length(buf)) == "\002") buf = buf "\004"; top-- }
     function enter_commands(closer, rest) {
       print "("
       enter(closer)
@@ -309,16 +314,9 @@ split_simple_commands() {
           i += length(name) + 2
           enter("}")
           unquoted[top] = in_commands || unquoted[top - 1]
-          # ${名前:+値} は、値があるかないかのどちらかなので、文字どおりに読める。
-          known = substr(line, i, 1) == "+"
-          following = substr(line, i + 1, 1)
-          # 引用した語は、空でも残る。
-          kept = !unquoted[top] && starts_word()
-          optional[top] = known || !kept && (name !~ /:/ || following == "}")
-          if (!known) replaced[top] = 1
-          if (kept) buf = buf "\003"
-          if (optional[top]) buf = buf "\001"
-          if (!known && following !~ /[ \t]/) buf = buf "\003"
+          operator[top] = substr(line, i, 1) == "+" ? "+" : name ~ /:/ ? ":-" : "-"
+          if (operator[top] != "+") replaced[top] = 1
+          before[top] = length(buf)
         } else {
           i++
           buf = buf "$"
@@ -331,6 +329,20 @@ split_simple_commands() {
       # 計算式の値は、必ず数字になる。
       enter_commands(ch, buf (ch == ")" && substr(line, i + 1, 1) == "(" ? "0" : "$"))
       return 1
+    }
+    # 閉じた ${ } の値を、空になりうる範囲と、値の分からない印で表す。
+    function leave_expansion(    value, mark) {
+      if (operator[top] != "") {
+        value = substr(buf, before[top] + 1)
+        buf = substr(buf, 1, before[top])
+        mark = value ~ /^[ \t\003]/ ? "" : "\003"
+        # ${名前:+値} は、値があるかないかのどちらかなので、文字どおりに読める。
+        if (operator[top] == "+") buf = buf "\001" value "\002"
+        # 既定値に文字があれば、${名前:-値} は空にならない。
+        else if (operator[top] == ":-" && drop_optional(value) ~ /[^ \t]/) buf = buf mark value
+        else buf = buf "\001" mark value "\002"
+      }
+      top--
     }
     function read_heredoc_delimiter(    ch, quote) {
       i += 2
@@ -359,7 +371,7 @@ split_simple_commands() {
       # Windows の jq.exe は改行を CRLF で出力する。
       sub(/\r$/, "", line)
       # 展開した値の印と区別する。\001 と \002 は、空になりうる範囲を囲む。
-      gsub(/[\001-\003]/, "", line)
+      gsub(/[\001-\004]/, "", line)
       if (kind[top] == "<<" && !continued) {
         if (strip[body[top]]) sub(/^\t+/, "", line)
         closer = delimiter[body[top]]
@@ -385,7 +397,7 @@ split_simple_commands() {
         } else if (ch == kind[top]) {
           if (in_commands) leave_commands()
           else if (ch != "}") leave_quote()
-          else if (optional[top--]) buf = buf "\002"
+          else leave_expansion()
         } else if (kind[top] == "\047" || kind[top] == "$\047") {
           if (ch == "\047") leave_quote(); else add_quoted(ch)
         } else if (enter_expansion(ch)) {
