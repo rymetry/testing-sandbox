@@ -4,7 +4,9 @@ set -uo pipefail
 output=exit-code
 # 配列は、シェルなら -c に渡すスクリプトを、それ以外は引数の境界を保った文字列を判定する。
 command_filter='.tool_input.command | if type != "array" then .
-  elif (.[0] | test("(^|/)(ba|da|z)?sh$")) then .[(map(test("^-[a-z]*c$")) | index(true)) + 1] else @sh end'
+  elif (.[0] | test("(^|[/\\\\])(ba|da|z)?sh([.]exe)?$")) then
+    map(select(. != "--")) | .[(map(test("^-[a-z]*c[a-z]*$")) | index(true)) + 1]
+  else @sh end'
 if [ "${1:-}" = --json-decision ]; then
   output=json
   command_filter='.toolCall.args.CommandLine'
@@ -65,11 +67,16 @@ is_e2e_without_telemetry_opt_out() {
           [A-Za-z_]*=*) ;;
           export) state=export ;;
           unset) state=unset ;;
-          env|*/env) state=env ;;
+          -i|-) e2e_disabled=0; dnt=0 ;;
+          -u|--unset) state=env_unset ;;
+          -uE2E_TELEMETRY_DISABLED|--unset=E2E_TELEMETRY_DISABLED) e2e_disabled=0 ;;
+          -uDO_NOT_TRACK|--unset=DO_NOT_TRACK) dnt=0 ;;
+          -C|-S|-P|--chdir|--split-string) state=env_opt_val ;;
+          -*) ;;
           # コマンド置換だけの語は、空にも npx にも展開されうる。
           .) ;;
           timeout|gtimeout) state=timeout ;;
-          command|exec|nohup|time|-p|--|if|then|elif|else|do|while|until|'!'|'{') ;;
+          env|*/env|command|exec|nohup|time|if|then|elif|else|do|while|until|'!'|'{') ;;
           npx|*/npx) state=npx ;;
           npm|*/npm) state=npm ;;
           e2e|*/e2e|e2e-web|*/e2e-web)
@@ -101,38 +108,14 @@ is_e2e_without_telemetry_opt_out() {
           DO_NOT_TRACK) dnt_value=0 dnt_exported=0 ;;
         esac
         ;;
-      env)
-        case "$word" in
-          -i|-) e2e_disabled=0; dnt=0 ;;
-          -u|--unset) state=env_unset ;;
-          -uE2E_TELEMETRY_DISABLED|--unset=E2E_TELEMETRY_DISABLED) e2e_disabled=0 ;;
-          -uDO_NOT_TRACK|--unset=DO_NOT_TRACK) dnt=0 ;;
-          -C|-S|-P|--chdir|--split-string) state=env_opt_val ;;
-          -*) ;;
-          E2E_TELEMETRY_DISABLED=*)
-            if is_truthy_opt_out "${word#*=}"; then e2e_disabled=1; else e2e_disabled=0; fi
-            ;;
-          DO_NOT_TRACK=*)
-            if is_truthy_opt_out "${word#*=}"; then dnt=1; else dnt=0; fi
-            ;;
-          [A-Za-z_]*=*) ;;
-          npx|*/npx) state=npx ;;
-          npm|*/npm) state=npm ;;
-          e2e|*/e2e|e2e-web|*/e2e-web)
-            [ "$e2e_disabled" = 0 ] && [ "$dnt" = 0 ] && return 0
-            return 1
-            ;;
-          *) return 1 ;;
-        esac
-        ;;
       env_unset)
         case "$word" in
           E2E_TELEMETRY_DISABLED) e2e_disabled=0 ;;
           DO_NOT_TRACK) dnt=0 ;;
         esac
-        state=env
+        state=cmd
         ;;
-      env_opt_val) state=env ;;
+      env_opt_val) state=cmd ;;
       npm)
         case "$word" in
           --prefix|-C|--userconfig|--cache|--loglevel|--registry|--workspace|-w) state=npm_opt_val ;;
@@ -222,6 +205,7 @@ split_simple_commands() {
     function enter_expansion(ch) {
       if (ch == "$" && substr(line, i + 1, 1) == "{") {
         i++
+        buf = buf "."
         enter("}")
         return 1
       }
