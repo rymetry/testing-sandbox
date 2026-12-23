@@ -424,6 +424,7 @@ for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
   expect_telemetry_both deny "export $name=1; unset \$(cat names.txt); npx e2e run"
   expect_telemetry_both deny "export $name=1; unset \$(cat names.txt); $name=1; npx e2e run"
   expect_telemetry_both deny "export $name=1; unset \$(cat names.txt); export $name; npx e2e run"
+  expect_telemetry_both deny "export \${KEYS:-CI $name}; $name=1; npx e2e run"
   expect_telemetry_both deny "export $name=1; unset \${KEY:-CI}; npx e2e run"
   expect_telemetry_both deny "export $name=1; unset E2E_\$KEY; npx e2e run"
   expect_telemetry_both allow "export $name=1; unset \$(cat names.txt); export $name=1; npx e2e run"
@@ -470,9 +471,16 @@ expect_telemetry_both deny '\npx e2e run'
 expect_telemetry_both deny 'npx --prefix ${ROOT} e2e run --action-timeout 5000'
 expect_telemetry_both deny 'npx --prefix ${ROOT:-} e2e run'
 expect_telemetry_both deny 'npx --cache ${CI:+""} e2e run'
-for word in '")"' '"|"' '"&"'; do
-  expect_telemetry_both deny "$word; npx e2e run"
+for word in '-u${EXTRA:-}' '-u"${EXTRA:-}"' '-u ${EXTRA:-}' '-u ${EXTRA-CI}' '-u${EXTRA-CI}' '-C${EXTRA:-}' '-u${EXTRA:- }'; do
+  expect_telemetry_both deny "env $word NODE_OPTIONS npx e2e run"
 done
+expect_telemetry_both deny 'env -u ${EXTRA:- CI} npx e2e run'
+expect_telemetry_both deny 'env -u${EXTRA:- CI} npx e2e run'
+expect_telemetry_both allow 'npx --cache "${CACHE:-}" prettier e2e'
+for word in '")"' '"|"' '"&"'; do
+  expect_telemetry_both deny "export DO_NOT_TRACK=1; (unset DO_NOT_TRACK; [[ -z \$sep || $word == \$sep ]]; npx e2e run)"
+done
+expect_telemetry_both deny '(export DO_NOT_TRACK=1; [[ -z $sep || "(" == $sep ]]); npx e2e run'
 expect_telemetry_both deny 'env ${OPTS:---chdir /tmp} npx e2e run'
 expect_telemetry_both deny 'npx ${FLAGS:-} e2e run'
 expect_telemetry_both deny 'npx "${FLAGS:-}" e2e run'
