@@ -319,7 +319,8 @@ expect 'stop-verify reports a missing session folder on retry' "0|{\"systemMessa
 # CR を除いた名前の別のフォルダーと取り違えないこと。Windows では CR を含む名前を作れないので、作らずに確かめる。
 mkdir "$sandbox/crname"
 stop_in_cr="$(stop_in "$sandbox/"$'cr\rname' false)"
-expect 'stop-verify keeps CR in the session folder' "2||$missing_folder" "$(run_stop "$stop_in_cr")"
+expect 'stop-verify keeps CR in the session folder if jq writes CRLF' "2||$missing_folder" \
+  "$(REAL_JQ="$(command -v jq)" PATH="$crlf_jq_dir:$PATH" run_stop "$stop_in_cr")"
 git -C "$repository" checkout -q -- file.txt
 expect 'stop-verify warns if jq cannot read the session folder' \
   '0|{"systemMessage":"jq で Stop の入力を確認できませんでした。"}|' \

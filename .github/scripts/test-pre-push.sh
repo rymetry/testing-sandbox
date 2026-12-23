@@ -168,7 +168,7 @@ for scenario in existing custom; do
     GIT_CONFIG=/dev/null inactive "$reason"
     grep -q '^指定先をこのリポジトリだけが使い、pre-push もない場合は、.*コピー' "$tmp/log" ||
       fail 'instructions for an empty dedicated hooks directory'
-    grep -q '^既存の pre-push がある場合や、複数のリポジトリで共有する場合は、.*README の手順.*手動で統合' "$tmp/log" ||
+    grep -q '^既存の pre-push がある場合や、複数のリポジトリで共有する場合は、上書きしたり直接置いたりせず、README の手順.*手動で統合' "$tmp/log" ||
       fail 'instructions for an existing hook or a shared hooks directory'
     [[ ! -e "$hook" ]] || fail 'installed in custom hooks directory'
   else
@@ -178,7 +178,7 @@ for scenario in existing custom; do
   chmod +x "$hook"
   for option in '' --check; do
     inactive "$reason" ${option:+"$option"}
-    grep -q '手動' "$tmp/log" && grep -q '既存の hook と正本の両方に、同じ引数と標準入力' "$tmp/log" || fail "manual instructions: $scenario"
+    grep -q '手動' "$tmp/log" && grep -q 'README の手順に沿って、既存の hook と正本の両方に、同じ引数と標準入力' "$tmp/log" || fail "manual instructions: $scenario"
     cmp "$tmp/recorder" "$hook"
   done
   : >"$record"
