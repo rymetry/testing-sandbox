@@ -110,7 +110,7 @@ bash .github/scripts/install-pre-push.sh
 
 1. `git config --show-origin --get core.hooksPath` で設定元を確かめます。未設定なら、配置先は `git rev-parse --git-path hooks/pre-push` で分かります。
 2. 配置先をこのリポジトリだけが使い、`pre-push` もなければ、正本を `pre-push` としてコピーし、実行権限を付けます。
-3. 既存の `pre-push` がある場合や、配置先をほかのリポジトリと共有する場合は、repo-template の[統合の例](https://github.com/rymetry/repo-template/blob/main/README.md#統合の例)に沿って、両方の処理に同じ引数（`"$@"`）と標準入力の全行を渡します。既存の hook の名前と場所は変えません。共有する場所に正本を直接置くと、ほかのリポジトリの `main` への push も止まります。
+3. 既存の `pre-push` がある場合や、配置先をほかのリポジトリと共有する場合は、repo-template の[統合の例](https://github.com/rymetry/repo-template/blob/main/README.md#統合の例)に沿って、両方の処理に同じ引数（`"$@"`）と標準入力の全行を渡します。実行権限のある既存の hook は、名前と場所を変えません。共有する場所に正本を直接置くと、ほかのリポジトリの `main` への push も止まります。
 4. `core.hooksPath` の指定先に置いた hook や、統合した hook は、`--check` では未導入と表示されます。テスト用のリモートで、既存の処理が動くことと、`main` への更新が拒否されることを確かめてください。共有する場所なら、ほかのリポジトリの push が変わらないことも確かめます。
 
 ## AI エージェントの設定
