@@ -249,6 +249,7 @@ expect_telemetry_both allow 'export DO_NOT_TRACK=1; closers=(")" "]"); npx e2e r
 expect_telemetry_both allow $'dirs=(tests/e2e tests/unit)\ndirs+=(\n  tests/e2e # it\'s\n  tests/e2e\n)'
 expect_telemetry_both deny 'out=($(npx e2e list))'
 expect_telemetry_both deny 'dirs=(tests/e2e); (npx e2e run)'
+expect_telemetry_both deny 'args=(run); out=$(npx e2e "${args[@]}")'
 expect_telemetry_both deny 'npx --prefix $(pwd) e2e run'
 expect_telemetry_both deny 'npx e2e run tests/@(a|b).e2e.ts'
 expect_telemetry_both deny 'X=${Y:-a b} npx e2e run'
@@ -303,7 +304,20 @@ done
 expect_telemetry_both allow 'npx --call=tsc'
 expect_telemetry_both deny 'npm exec -p e2e run'
 expect_telemetry_both deny 'npx $([ -n "$CI" ] && echo --no-install) e2e run'
-expect_telemetry_both deny 'npx ${CI:+--no-install} e2e run'
+expect_telemetry_both deny 'npx ${CI:+--no-install --yes} e2e run'
+expect_telemetry_both deny 'npx ${use_ci_1+--no-install} e2e run'
+expect_telemetry_both deny 'echo ${HOME}; npx e2e run'
+expect_telemetry_both deny ': ${LAYER:-unit}; REPORTER="list json" npx e2e run'
+expect_telemetry_both deny 'npx "${CI:+--no-install}" e2e run'
+expect_telemetry_both deny '${E2E_BIN:-node_modules/.bin/e2e} run'
+expect_telemetry_both deny '"${ROOT:+$ROOT/}node_modules/.bin/e2e" run'
+expect_telemetry_both deny '93/node_modules/.bin/e2e run'
+expect_telemetry_both deny '${DRY_RUN:+echo} npx e2e run'
+expect_telemetry_both allow '${DRY_RUN:+echo} npm run test:e2e'
+expect_telemetry_both allow '${DRY_RUN:-echo} npx e2e run'
+expect_telemetry_both allow 'echo ${COMMAND:-npx e2e run}'
+expect_telemetry_both allow '"${COMMAND:-npx e2e}" run'
+expect_telemetry_both allow $'cat <<EOF\n${COMMAND:-e2e}\nEOF'
 expect_telemetry_both deny 'npm $([ -n "$CI" ] && echo --silent) exec e2e run'
 expect_telemetry_both deny 'npm ${CI:+--silent} exec e2e run'
 expect_telemetry_both allow 'npx $LINTER tests/e2e'
@@ -317,7 +331,9 @@ for launcher in \
   '/usr/bin/env CI=1' \
   'env -v CI=1' \
   'env $(true) -v CI=1' \
-  'env ${CI:+-v} CI=1' \
+  'env ${CI:+-v} -u CI' \
+  'env ${CI:+DO_NOT_TRACK=1}' \
+  '${NICE:-env -v}' \
   '${CI:+time -p}' \
   'env -C .. --chdir ..' \
   'env -a name --argv0 name' \
@@ -332,6 +348,8 @@ for launcher in \
   'nohup timeout 300' \
   'timeout $((5 * 60))' \
   'timeout $(true) 300' \
+  'timeout $(true) -k 5 $LIMIT' \
+  'timeout ${CI:+--foreground} -k 5 $LIMIT' \
   'timeout --foreground -k 5 $LIMIT' \
   'timeout --kill-after 5 $LIMIT' \
   'timeout -s KILL $LIMIT' \
@@ -350,9 +368,10 @@ for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
   for value in 1 true True TRUE; do
     expect_telemetry_both allow "$name=$value npx e2e run"
   done
-  for launcher in 'env -iv' 'env -' 'env --ignore-environment' "env -u $name" "env -vu$name" "env --unset $name" "env --unset=$name" 'exec -c'; do
+  for launcher in 'env -iv' 'env -' 'env --ignore-environment' 'env ${CI:+-i}' "env -u $name" "env -vu$name" "env --unset $name" "env --unset=$name" 'exec -c'; do
     expect_telemetry_both deny "export $name=1; $launcher npx e2e run"
   done
+  expect_telemetry_both allow "env \${CI:+-i} $name=1 npx e2e run"
   expect_telemetry_both deny "export $name=1; unset $name; $name=1; npx e2e run"
   expect_telemetry_both deny "export $name=1; unset $name; export $name; npx e2e run"
 done
@@ -365,6 +384,7 @@ expect_telemetry_both allow 'export E2E_TELEMETRY_DISABLED=1; env -uDO_NOT_TRACK
 expect_telemetry_both allow 'export DO_NOT_TRACK=1; env -uE2E_TELEMETRY_DISABLED npx e2e run'
 expect_telemetry_both deny 'DO_NOT_TRACK=$(printenv DO_NOT_TRACK) npx e2e run'
 expect_telemetry_both deny 'DO_NOT_TRACK=${DO_NOT_TRACK:-0} npx e2e run'
+expect_telemetry_both deny 'DO_NOT_TRACK=${CI:+1} npx e2e run'
 expect_telemetry_both deny 'DO_NOT_TRACK="${1}" npx e2e run'
 expect_telemetry_both deny 'nohup npx e2e run > e2e.log 2>&1 &'
 expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 timeout 300 npx e2e run'
