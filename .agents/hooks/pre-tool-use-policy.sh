@@ -49,8 +49,8 @@ is_truthy_opt_out() {
 # 同一コマンドライン内で引き継がれる変数を追う。value は抑止する値か、exported は子プロセスに渡るか。
 e2e_disabled_value=0 e2e_disabled_exported=0
 dnt_value=0 dnt_exported=0
-# local や declare が触れた変数は、関数の中か、配列か、どの属性かで、値も書き出し方も変わる。
-# それ以後は、引き継がれた抑止を信用せず、起動の直前に書いた抑止だけを認める。
+# local や readonly などが触れた変数は、関数の中か、配列か、どの属性かで、値も、書き出し方も、代入できるかも変わる。
+# それ以後は、シェルの変数による抑止を信用せず、env で渡した抑止だけを認める。
 e2e_disabled_trusted=1 dnt_trusted=1
 
 # 以下の 2 つは、is_e2e_without_telemetry_opt_out の変数を変える。
@@ -117,7 +117,7 @@ is_e2e_without_telemetry_opt_out() {
     # 変数名に、値の分からない展開があると、どの変数にもなりうるので、抑止が消えたとみなす。
     case "$state ${marked%%=*}" in
       'export '*[$'$\003']*) e2e_disabled_value=0 dnt_value=0; continue ;;
-      'declare '*[$'$\003']*|'readonly '*[$'$\003']*) e2e_disabled_trusted=0 dnt_trusted=0 ;;
+      'declare '*[$'$\003']*) e2e_disabled_trusted=0 dnt_trusted=0 ;;
       'unset '*[$'$\003']*) e2e_disabled_value=0 e2e_disabled_exported=0 dnt_value=0 dnt_exported=0 ;;
       'cmd '*[$'$\003']*)
         # env では、値しだいで、抑止を消すオプションや代入にもなる。短いオプションは、read_launcher_option が調べる。
@@ -130,16 +130,17 @@ is_e2e_without_telemetry_opt_out() {
           E2E_TELEMETRY_DISABLED=*)
             if is_truthy_opt_out "${word#*=}"; then e2e_disabled=1; else e2e_disabled=0; fi
             assigned_e2e_disabled="$e2e_disabled"
+            [ "$launcher" = env ] || e2e_disabled=$((e2e_disabled & e2e_disabled_trusted))
             ;;
           DO_NOT_TRACK=*)
             if is_truthy_opt_out "${word#*=}"; then dnt=1; else dnt=0; fi
             assigned_dnt="$dnt"
+            [ "$launcher" = env ] || dnt=$((dnt & dnt_trusted))
             ;;
           [A-Za-z_]*=*) ;;
           export) state=export ;;
           unset) state=unset ;;
-          local|declare|typeset) state=declare ;;
-          readonly) state=readonly ;;
+          local|declare|typeset|readonly) state=declare ;;
           -*)
             [ "$launcher" != 'timeout $' ] || state=timeout launcher=timeout
             marked=${marked#$'\003'}
@@ -188,12 +189,12 @@ is_e2e_without_telemetry_opt_out() {
           DO_NOT_TRACK) dnt_exported=1 ;;
         esac
         ;;
-      declare|readonly)
-        case "$state $word" in
-          # declare -p は、値を表示するだけ。readonly 名前 も、値を変えない。
-          'declare -'*p*) return 1 ;;
-          *' E2E_TELEMETRY_DISABLED='*|'declare E2E_TELEMETRY_DISABLED') e2e_disabled_trusted=0 ;;
-          *' DO_NOT_TRACK='*|'declare DO_NOT_TRACK') dnt_trusted=0 ;;
+      declare)
+        case "$word" in
+          # 値を表示するだけのオプション。
+          -*p*) return 1 ;;
+          E2E_TELEMETRY_DISABLED*) e2e_disabled_trusted=0 ;;
+          DO_NOT_TRACK*) dnt_trusted=0 ;;
         esac
         ;;
       unset)
@@ -298,7 +299,8 @@ split_simple_commands() {
         print_variants(buf, 0)
         if (varies) print "&"
       }
-      buf = ""
+      # 配列の要素は、[[ や case と書いても、コマンドの始まりとみなさない。
+      buf = array[top] ? ". " : ""
     }
     # case のパターンはコマンドではなく、その ) は ( を閉じない。
     function track_case() {
@@ -316,7 +318,7 @@ split_simple_commands() {
       operator[top] = ""
     }
     # [[ ]] の中の && や ( ) は、コマンドを区切らない。
-    function in_test() { return buf ~ test_word && buf !~ /[ \t)][]][]]([ \t]|$)/ }
+    function in_test() { return !pattern[top] && buf ~ test_word && buf !~ /[ \t)][]][]]([ \t]|$)/ }
     # @(a|b) のような拡張パターンの中も同じ。if !(a) の ! は、パターンではない。
     function in_glob(ch) {
       if (ch == "(" && (globs[top] || buf ~ /[?*+@!]$/ && (pattern[top] || buf !~ negation))) globs[top]++
@@ -485,6 +487,7 @@ split_simple_commands() {
           }
           enter_commands(")", is_array ? buf "." : "")
           array[top] = is_array
+          flush()
           if (arithmetic[top - 1]) arithmetic[top] = 1
         } else if (ch ~ /[;&|)]/) {
           flush()
