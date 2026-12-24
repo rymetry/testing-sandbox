@@ -159,12 +159,12 @@ is_e2e_without_telemetry_opt_out() {
 # 引用符と heredoc 本文を考慮して単純コマンド単位へ分割する。
 # 呼び出し元が空白で単語に分けられるよう、引用した空白と > は . に、リダイレクトは > で始まる 1 語に置き換える。
 # 二重引用符の中でも $( ) は実行されるので、中身を別のコマンドとして分ける。
-# バッククォートは文言の引用にも使うので分けないが、代入で受け取る e2e を見つけられるよう、続く空白を残す。
+# 二重引用符の中のバッククォートは、文言の引用にも使うので分けないが、代入で受け取る e2e を見つけられるよう、囲んだ空白を残す。
 split_simple_commands_unquoted() {
   # macOS の awk は、UTF-8 のロケールでも substr で 1 バイトずつ切り出し、それを正規表現と比べると異常終了する。
   LC_ALL=C awk '
-    function quoted(ch) { return ch ~ /[ \t>]/ && !index(buf, "`") ? "." : ch }
-    BEGIN { q = ""; hd = ""; hd_strip = 0; buf = ""; nest = 0 }
+    function quoted(ch) { return ch ~ /[ \t>]/ && !backquoted ? "." : ch }
+    BEGIN { q = ""; hd = ""; hd_strip = 0; buf = ""; nest = 0; backquoted = 0 }
     {
       line = $0
       # Windows の jq.exe は改行を CRLF で出力する。
@@ -228,11 +228,13 @@ split_simple_commands_unquoted() {
         } else if (q == "\047") {
           if (ch == "\047") { q = "" } else { buf = buf quoted(ch) }
         } else if (q == "\"") {
+          if (ch == "`") backquoted = !backquoted
           if (ch == "\\" && i < len && index("\"\\$`", substr(line, i + 1, 1)) > 0) {
             buf = buf substr(line, i + 1, 1)
             i++
           } else if (ch == "\"") {
             q = ""
+            backquoted = 0
           } else if (ch == "$" && substr(line, i, 2) == "$(" && substr(line, i, 3) != "$((") {
             outer[++nest] = buf
             depth[nest] = 0
