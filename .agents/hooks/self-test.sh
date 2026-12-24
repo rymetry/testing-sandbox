@@ -605,6 +605,13 @@ for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
     expect_telemetry_both deny "f() { $keyword \"\$1\"; export $name=1; npx e2e guide; }; f $name"
     expect_telemetry_both allow "f() { $keyword \"\$1\"; env $name=1 npx e2e guide; }; f $name"
     expect_telemetry_both allow "export $name=1; f() { $keyword args=\"\$*\"; npx e2e guide; }; f"
+    # 名前の前方が同じだけの、別の変数。
+    for other in "${name}_BACKUP" "${name}_BACKUP=0" "${name}2+=0" "OLD_$name=\"\$$name\""; do
+      expect_telemetry_both allow "export $name=1; f() { $keyword $other; npx e2e guide; }; f"
+      expect_telemetry_both allow "f() { $keyword $other; $name=1 npx e2e guide; }; f"
+    done
+    expect_telemetry_both deny "export $name=1; f() { $keyword $name+=0; npx e2e guide; }; f"
+    expect_telemetry_both deny "export $name=1; f() { $keyword -a $name[0]=0; npx e2e guide; }; f"
     # 配列の後の語も、同じコマンドの引数。
     expect_telemetry_both deny "f() { $keyword -a args=(\"\$@\") $name=1; export $name; npx e2e \"\${args[@]}\"; }; f guide"
     expect_telemetry_both deny "export $name=1; f() { $keyword args=("$'\n'"  a \$(date)"$'\n'") $name; npx e2e guide; }; f"
