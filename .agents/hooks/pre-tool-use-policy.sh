@@ -193,8 +193,8 @@ is_e2e_without_telemetry_opt_out() {
         case "$word" in
           # 値を表示するだけのオプション。
           -*p*) return 1 ;;
-          E2E_TELEMETRY_DISABLED*) e2e_disabled_trusted=0 ;;
-          DO_NOT_TRACK*) dnt_trusted=0 ;;
+          E2E_TELEMETRY_DISABLED|E2E_TELEMETRY_DISABLED[=+[]*) e2e_disabled_trusted=0 ;;
+          DO_NOT_TRACK|DO_NOT_TRACK[=+[]*) dnt_trusted=0 ;;
         esac
         ;;
       unset)
