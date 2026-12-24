@@ -95,7 +95,7 @@ read_launcher_option() {
 
 # 単純コマンド 1 つ分の単語を受け取り、テレメトリ抑止なしで e2e / e2e-web CLI を直接起動するなら 0 を返す。
 is_e2e_without_telemetry_opt_out() {
-  local state=cmd launcher='' unsure='' word marked e2e_disabled dnt
+  local state=cmd launcher='' unsure='' word marked name e2e_disabled dnt
   local assigned_e2e_disabled="$e2e_disabled_value" assigned_dnt="$dnt_value"
   e2e_disabled=$((e2e_disabled_value & e2e_disabled_exported & e2e_disabled_trusted))
   dnt=$((dnt_value & dnt_exported & dnt_trusted))
@@ -114,10 +114,13 @@ is_e2e_without_telemetry_opt_out() {
         esac
         ;;
     esac
-    # 変数名に、値の分からない展開があると、どの変数にもなりうるので、抑止が消えたとみなす。
-    case "$state ${marked%%=*}" in
-      'export '*[$'$\003']*) e2e_disabled_value=0 dnt_value=0; continue ;;
-      'declare '*[$'$\003']*) e2e_disabled_trusted=0 dnt_trusted=0 ;;
+    # 変数名に、値の分からない展開があると、どの変数にもなりうるので、抑止が消えたとみなす。配列の添字は、名前に含めない。
+    name="${marked%%[=+[]*}"
+    # printf -v名前 は、printf -v 名前 と同じ。
+    case "$state $name" in 'printf -v'?*) state=assign name="${name#-v}" ;; esac
+    case "$state $name" in
+      'export '*[$'$\003']*|'read '*[$'$\003']*|'assign '*[$'$\003']*) e2e_disabled_value=0 dnt_value=0; continue ;;
+      'declare '*[$'$\003']*|'local '*[$'$\003']*) e2e_disabled_trusted=0 dnt_trusted=0 ;;
       'unset '*[$'$\003']*) e2e_disabled_value=0 e2e_disabled_exported=0 dnt_value=0 dnt_exported=0 ;;
       'cmd '*[$'$\003']*)
         # env では、値しだいで、抑止を消すオプションや代入にもなる。短いオプションは、read_launcher_option が調べる。
@@ -140,7 +143,11 @@ is_e2e_without_telemetry_opt_out() {
           [A-Za-z_]*=*) ;;
           export) state=export ;;
           unset) state=unset ;;
-          local|declare|typeset|readonly) state=declare ;;
+          declare|typeset) state=declare ;;
+          local|readonly|mapfile|readarray) state=local ;;
+          read) state=read ;;
+          for|select) state=assign ;;
+          printf) state=printf ;;
           -*)
             [ "$launcher" != 'timeout $' ] || state=timeout launcher=timeout
             marked=${marked#$'\003'}
@@ -189,16 +196,25 @@ is_e2e_without_telemetry_opt_out() {
           DO_NOT_TRACK) dnt_exported=1 ;;
         esac
         ;;
-      declare)
-        case "$word" in
-          # 値を表示するだけのオプション。
-          -*p*) return 1 ;;
-          E2E_TELEMETRY_DISABLED|E2E_TELEMETRY_DISABLED[=+[]*) e2e_disabled_trusted=0 ;;
-          DO_NOT_TRACK|DO_NOT_TRACK[=+[]*) dnt_trusted=0 ;;
+      declare|local)
+        case "$state $name" in
+          # declare -p は、値を表示するだけ。local -p と readonly -p は、変数も変える。
+          'declare -'*p*) return 1 ;;
+          *' E2E_TELEMETRY_DISABLED') e2e_disabled_trusted=0 ;;
+          *' DO_NOT_TRACK') dnt_trusted=0 ;;
         esac
         ;;
+      printf) [ "$word" = -v ] && state=assign || return 1 ;;
+      # read はすべての引数の、assign は次の 1 語の変数の、値を変える。
+      read|assign)
+        case "$name" in
+          E2E_TELEMETRY_DISABLED) e2e_disabled_value=0 ;;
+          DO_NOT_TRACK) dnt_value=0 ;;
+        esac
+        [ "$state" = read ] || return 1
+        ;;
       unset)
-        case "$word" in
+        case "$name" in
           E2E_TELEMETRY_DISABLED) e2e_disabled_value=0 e2e_disabled_exported=0 ;;
           DO_NOT_TRACK) dnt_value=0 dnt_exported=0 ;;
         esac
