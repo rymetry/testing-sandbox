@@ -602,8 +602,16 @@ for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
       expect_telemetry_both deny "f() { $keyword $name$value; $name=1 npx e2e \"\$@\"; }; f guide"
       expect_telemetry_both allow "f() { $keyword $name$value; env $name=1 npx e2e \"\$@\"; }; f guide"
     done
-    expect_telemetry_both deny "f() { $keyword \"\$1\"; export $name=1; npx e2e guide; }; f $name"
-    expect_telemetry_both allow "f() { $keyword \"\$1\"; env $name=1 npx e2e guide; }; f $name"
+    for variable in '"$1"' '"${1:-CI}"' '"${1:-CI}=0"' '"$1[0]=0"'; do
+      expect_telemetry_both deny "f() { $keyword $variable; export $name=1; npx e2e guide; }; f $name"
+      expect_telemetry_both allow "f() { $keyword $variable; env $name=1 npx e2e guide; }; f $name"
+    done
+    # 配列の添字の展開は、変数の名前を変えない。
+    for element in 'args[$i]=guide' '"args[$i]=guide"' '"args[${i:-0}]=guide"' "${name}_BACKUP[\$i]=\"\$$name\""; do
+      expect_telemetry_both allow "export $name=1; $keyword -a $element; npx e2e guide"
+      expect_telemetry_both allow "$keyword -a $element; $name=1 npx e2e guide"
+    done
+    expect_telemetry_both deny "export $name=1; $keyword -a $name[\$i]=0; npx e2e guide"
     expect_telemetry_both allow "export $name=1; f() { $keyword args=\"\$*\"; npx e2e guide; }; f"
     # 名前の前方が同じだけの、別の変数。
     for other in "${name}_BACKUP" "${name}_BACKUP=0" "${name}2+=0" "OLD_$name=\"\$$name\""; do
@@ -620,6 +628,26 @@ for name in E2E_TELEMETRY_DISABLED DO_NOT_TRACK; do
   # 値を表示するだけのオプション。
   expect_telemetry_both allow "export $name=1; declare -p $name; npx e2e guide"
   expect_telemetry_both allow "export $name=1; typeset -p $name; npx e2e guide"
+  # local と readonly は、-p を付けても変数を変える。
+  expect_telemetry_both deny "export $name=1; readonly -p $name=0 && npx e2e guide"
+  expect_telemetry_both deny "readonly -p $name && $name=1 npx e2e guide"
+  expect_telemetry_both deny "export $name=1; f() { local -p $name && npx e2e guide; }; f"
+  # 名前を受け取って、変数の値を変えるコマンド。
+  for change in "printf -v $name %s 0" "printf -v$name %s 0" "printf -v \"$name\" '%s' \"\$old\"" "printf -v $name[0] 0" \
+    'printf -v "$flag" "%s" "$old"' 'printf -v "${flag:-CI}" "%s" "$old"' 'printf -v"$flag" "%s" "$old"' \
+    "read -r $name <<< \"\$old\"" "read -r a $name < saved.txt" 'read -r "$flag" <<< "$old"' 'read -r "${flag:-CI}" <<< "$old"' "IFS= read -r $name" \
+    "for $name in 0; do :; done" "select $name in 0; do break; done"; do
+    expect_telemetry_both deny "export $name=1; $change; npx e2e guide"
+    expect_telemetry_both allow "export $name=1; $change; $name=1 npx e2e guide"
+    expect_telemetry_both allow "export $name=1; $change; $name=1; npx e2e guide"
+  done
+  expect_telemetry_both deny "export $name=1; mapfile -t $name < saved.txt; npx e2e guide"
+  expect_telemetry_both deny "export $name=1; readarray -t $name < saved.txt; npx e2e guide"
+  for change in "printf '%s\\n' \"\$$name\"" "printf '%s' $name" "printf -v line '%s' \"\$$name\"" "printf -v line '%s' $name" "printf -v 'args[\$i]' '%s' guide" \
+    "printf -- -v $name" "read -r line <<< \"\$$name\"" "read -r ${name}_BACKUP < saved.txt" "for f in $name \"\$@\"; do echo \"\$f\"; done" "for f in a; do $name=1; done" \
+    'mapfile -t files < <(ls "$dir")' "unset 'args[0]' \"args[\$i]\" \"args[\${i:-0}]\""; do
+    expect_telemetry_both allow "export $name=1; $change; npx e2e guide"
+  done
 done
 expect_telemetry_both allow 'export DO_NOT_TRACK=1; f() { local E2E_TELEMETRY_DISABLED=0; npx e2e guide; }; f'
 expect_telemetry_both allow 'export E2E_TELEMETRY_DISABLED=1; f() { local DO_NOT_TRACK=0; npx e2e guide; }; f'
