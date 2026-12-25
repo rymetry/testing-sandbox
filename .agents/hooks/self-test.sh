@@ -48,7 +48,7 @@ json_payload() {
 
 # 判定と理由を 1 行で返す。hook が 0 以外で終わったら、その終了コードも返す。
 decision_of() {
-  bash "$1" | jq -r '"\(.decision) \(.reason // "")"' || echo "exit $?"
+  bash "$1" | jq -r '"\(.decision) \(.reason // "")"' | tr -d '\r' || echo "exit $?"
 }
 
 allowed='0 '
@@ -57,6 +57,16 @@ broken_jq_dir="$sandbox/broken-jq"
 mkdir "$broken_jq_dir"
 printf '#!/bin/sh\nexit 126\n' > "$broken_jq_dir/jq"
 chmod +x "$broken_jq_dir/jq"
+
+crlf_jq_dir="$sandbox/crlf-jq"
+mkdir "$crlf_jq_dir"
+cat > "$crlf_jq_dir/jq" <<'EOF'
+#!/bin/sh
+# Windows の jq.exe と同じく、改行を CRLF で出力する。元の jq が CRLF を出す環境でも、CR を重ねない。
+"$REAL_JQ" "$@" | awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }'
+EOF
+chmod +x "$crlf_jq_dir/jq"
+
 expect 'policy allows installing jq without a working jq' "$allowed" \
   "$(PATH="$broken_jq_dir:$PATH" result_of bash "$hooks_dir/pre-tool-use-policy.sh" \
     <<< '{"tool_input":{"command":"brew install jq"}}')"
@@ -162,6 +172,46 @@ expect_telemetry_both deny $'npx \\\n  @e2e-dev/web install chromium'
 expect_telemetry_both allow $'E2E_TELEMETRY_DISABLED=1 \\\n  npx e2e run'
 expect_telemetry_both deny $'npm run build && \nnpx e2e run'
 expect_telemetry_both deny $'echo \'x\\\'\nnpx e2e run'
+expect_telemetry_both deny 'X=1 npx e2e run'
+expect_telemetry_both deny 'env X=1 npx e2e run'
+expect_telemetry_both deny 'REPORTER="list json" npx e2e run'
+expect_telemetry_both deny 'REPORTER=list\ json npx e2e run'
+expect_telemetry_both deny "REPORTER='list json' npx e2e run"
+expect_telemetry_both deny $'REPORTER="list\njson" npx e2e run'
+expect_telemetry_both deny "npx --prefix '>project' e2e run"
+expect_telemetry_both deny "export 'DO NOT TRACK=1'; npx e2e run"
+expect_telemetry_both deny 'npx e2e run "日本語"'
+expect_telemetry_both deny '2>/dev/null npx e2e run'
+expect_telemetry_both deny '> out.log npx e2e run'
+expect_telemetry_both deny '2>"my log" npx e2e run'
+expect_telemetry_both deny '2>&1 npx e2e run'
+expect_telemetry_both deny '&>/dev/null npx e2e run'
+expect_telemetry_both deny '<in npx e2e run'
+expect_telemetry_both deny '>|out.log npx e2e run'
+expect_telemetry_both deny '{log}>out.log npx e2e run'
+expect_telemetry_both deny 'npx 2>/dev/null e2e run'
+expect_telemetry_both deny $'cat <<<word\nnpx e2e run'
+expect_telemetry_both deny 'cat <(npx e2e list)'
+expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 2>/dev/null npx e2e run'
+expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 &>/dev/null npx e2e run'
+expect_telemetry_both allow '>e2e ls'
+expect_telemetry_both deny 'out="$(npx e2e list)"'
+expect_telemetry_both deny 'out="`npx e2e list`"'
+expect_telemetry_both deny 'echo "$(npx e2e list)"'
+expect_telemetry_both allow "BODY='実行前に \`npx e2e list\` で確認する'"
+expect_telemetry_both allow $'BODY=\'## 確認\n- `npx e2e list`\n\'; gh pr create --body "$BODY"'
+expect_telemetry_both allow 'BODY="実行前に \`npx e2e list\` で確認する"'
+expect_telemetry_both deny 'echo "$(echo "$(npx e2e list)")"'
+expect_telemetry_both deny 'X="$(date)" npx e2e run'
+expect_telemetry_both deny 'echo "$( (date); npx e2e run )"'
+expect_telemetry_both deny $'echo "$((1<<2))"\nnpx e2e run'
+expect_telemetry_both allow 'out="$(E2E_TELEMETRY_DISABLED=1 npx e2e list)"'
+expect_telemetry_both allow 'E2E_TELEMETRY_DISABLED=1 X="$(date)" npx e2e run'
+expect_telemetry_both allow 'echo "$( (date) ) npx e2e run"'
+expect_telemetry_both allow $'git commit -m "$(cat <<\'EOF\'\nnpx e2e run\nEOF\n)"'
+for command in 'npx e2e' $'npx e2e\nls'; do
+  REAL_JQ="$(command -v jq)" PATH="$crlf_jq_dir:$PATH" expect_telemetry_both deny "$command"
+done
 
 expect 'json decision passes on the reason for a denial' \
   "$(jq -cn --arg reason "$telemetry_blocked_reason" '{decision: "deny", reason: $reason}') 0" \
@@ -205,6 +255,8 @@ expect 'stop-verify reports unresolved markers on retry' "0|{\"systemMessage\":\
 expect 'stop-verify warns if jq cannot read the retry flag' \
   "0|{\"systemMessage\":\"$unresolved jq で Stop の入力を確認できませんでした。\"}|" \
   "$(PATH="$broken_jq_dir:$PATH" run_stop "$next_stop")"
+
+expect 'stop-verify ignores GIT_LITERAL_PATHSPECS' "2||$unresolved" "$(GIT_LITERAL_PATHSPECS=1 run_stop "$first_stop")"
 
 printf 'resolved\n' > "$repository/file.txt"
 expect 'stop-verify blocks staged markers' "2||$unresolved" "$(run_stop "$first_stop")"
@@ -275,7 +327,29 @@ expect 'stop-verify blocks markers if the session is in a subfolder' "2||$unreso
 stop_again_in_worktree="$(stop_in "$worktree" true)"
 expect 'stop-verify reports markers in the worktree on retry' "0|{\"systemMessage\":\"$unresolved\"}|" \
   "$(run_stop "$stop_again_in_worktree")"
-git -C "$worktree" checkout -q -- file.txt
+
+expect 'stop-verify reads the session folder if jq writes CRLF' "2||$unresolved" \
+  "$(REAL_JQ="$(command -v jq)" PATH="$crlf_jq_dir:$PATH" run_stop "$stop_in_worktree")"
+
+# 別のリポジトリを指す変数が残っていても、作業フォルダーのリポジトリを検査すること。
+other="$sandbox/other"
+git init -q "$other"
+printf 'resolved\n' > "$other/file.txt"
+git -C "$other" add file.txt
+expect_ignored() {
+  local location="$1" variable
+  shift
+  for variable in "$@"; do
+    expect "stop-verify ignores ${variable%%=*} for markers in the $location" "2||$unresolved" \
+      "$(export "${variable%%=*}=$other/${variable#*=}"; run_stop "$stop_in_subfolder")"
+  done
+}
+# 見逃すマーカーの場所は、変数によって違う。
+expect_ignored file GIT_DIR=.git GIT_WORK_TREE=
+git -C "$worktree" add file.txt
+printf 'resolved\n' > "$worktree/file.txt"
+expect_ignored stage GIT_DIR=.git GIT_COMMON_DIR=.git GIT_INDEX_FILE=.git/index GIT_OBJECT_DIRECTORY=.git/objects
+git -C "$worktree" checkout -q HEAD -- file.txt
 printf '<<<<<<< HEAD\n' > "$repository/file.txt"
 expect 'stop-verify ignores markers outside the worktree of the session' '0||' "$(run_stop "$stop_in_worktree")"
 missing_folder='コンフリクトマーカーの検査に失敗しました。セッションの作業フォルダーを開けません。'
@@ -284,6 +358,11 @@ expect 'stop-verify reports a missing session folder' "2||$missing_folder" "$(ru
 stop_again_in_missing="$(stop_in "$sandbox/missing" true)"
 expect 'stop-verify reports a missing session folder on retry' "0|{\"systemMessage\":\"$missing_folder\"}|" \
   "$(run_stop "$stop_again_in_missing")"
+# CR を除いた名前の別のフォルダーと取り違えないこと。Windows では CR を含む名前を作れないので、作らずに確かめる。
+mkdir "$sandbox/crname"
+stop_in_cr="$(stop_in "$sandbox/"$'cr\rname' false)"
+expect 'stop-verify keeps CR in the session folder if jq writes CRLF' "2||$missing_folder" \
+  "$(REAL_JQ="$(command -v jq)" PATH="$crlf_jq_dir:$PATH" run_stop "$stop_in_cr")"
 git -C "$repository" checkout -q -- file.txt
 expect 'stop-verify warns if jq cannot read the session folder' \
   '0|{"systemMessage":"jq で Stop の入力を確認できませんでした。"}|' \
