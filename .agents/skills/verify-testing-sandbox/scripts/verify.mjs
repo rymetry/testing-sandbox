@@ -133,10 +133,15 @@ async function down() {
   const pid = Number(readFileSync(pidPath, 'utf8'));
   // serve.mjs が異常終了しても workerd は残るので、グループに残りがあるかで判断する。
   // 番号が別のプロセスに再利用されていても止めないよう、この作業ツリーのコマンドだけを数える。
-  const isRunning = () =>
-    spawnSync('ps', ['-ax', '-o', 'pgid=,command='], { encoding: 'utf8' })
-      .stdout.split('\n')
-      .some((line) => Number.parseInt(line, 10) === pid && line.includes(ROOT));
+  const isRunning = () => {
+    const result = spawnSync('ps', ['-ax', '-o', 'pgid=,command='], { encoding: 'utf8' });
+    if (result.error || result.status !== 0) {
+      throw new Error(
+        `ps でプロセスを確認できませんでした: ${result.error?.message ?? (result.stderr?.trim() || `exit ${result.status}`)}`,
+      );
+    }
+    return result.stdout.split('\n').some((line) => Number.parseInt(line, 10) === pid && line.includes(ROOT));
+  };
   if (isRunning()) {
     process.kill(-pid, 'SIGTERM');
     for (let waited = 0; isRunning() && waited < 10_000; waited += 200) await sleep(200);
