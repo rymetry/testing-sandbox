@@ -65,6 +65,7 @@
   await shot('dialog');
   await dialog.getByRole('button', 'Cancel').click();
   await expect(dialog).toBeHidden();
+  await expect(plan).toHaveText('Current plan: Free');
   expect((await api('/api/billing')).body).toEqual({ plan: 'Free' });
 
   await screen.getByRole('button', 'Upgrade to Pro').click();

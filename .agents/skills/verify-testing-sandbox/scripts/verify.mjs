@@ -98,6 +98,7 @@ async function doctor() {
 
 async function drive() {
   const { url } = readRun();
+  const git = gitState();
   const source = file === '-' ? await text(process.stdin) : readFileSync(file, 'utf8');
   const name = file === '-' ? 'stdin' : basename(file).replace(/\.\w+$/, '');
   const stamp = new Date().toISOString().slice(11, 19).replaceAll(':', '');
@@ -106,7 +107,7 @@ async function drive() {
   writeFileSync(join(evidence, file.endsWith('.md') ? 'journey.md' : 'journey.js'), source);
 
   const logs = ['requests.log', 'server.log', 'mail.jsonl'].map((log) => ({ log, start: readLog(log).length }));
-  const result = { run, file, url, ...gitState(), startedAt: new Date().toISOString() };
+  const result = { run, file, url, ...git, startedAt: new Date().toISOString() };
   try {
     const journey = compileJourney(source, file);
     const { expect } = await import('e2e');
@@ -136,9 +137,7 @@ async function down() {
   const isRunning = () => {
     const result = spawnSync('ps', ['-ax', '-o', 'pgid=,command='], { encoding: 'utf8' });
     if (result.error || result.status !== 0) {
-      throw new Error(
-        `ps でプロセスを確認できませんでした: ${result.error?.message ?? (result.stderr?.trim() || `exit ${result.status}`)}`,
-      );
+      throw new Error(`ps でプロセスを確認できませんでした: ${spawnFailure(result)}`);
     }
     return result.stdout.split('\n').some((line) => Number.parseInt(line, 10) === pid && line.includes(ROOT));
   };
@@ -162,9 +161,22 @@ function readLog(log) {
   return existsSync(path) ? readFileSync(path, 'utf8') : '';
 }
 
+function spawnFailure(result) {
+  return result.error?.message ?? (result.stderr?.trim() || (result.signal ? `signal ${result.signal}` : `exit ${result.status}`));
+}
+
 function gitState() {
-  const git = (...args) => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
-  return { commit: git('rev-parse', 'HEAD'), uncommitted: git('status', '--short').split('\n').filter(Boolean) };
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+    if (result.error || result.status !== 0) {
+      throw new Error(`git ${args.join(' ')} で状態を確認できませんでした: ${spawnFailure(result)}`);
+    }
+    return result.stdout;
+  };
+  return {
+    commit: git('rev-parse', 'HEAD').trim(),
+    uncommitted: git('status', '--short').trimEnd().split('\n').filter(Boolean),
+  };
 }
 
 /** Markdown なら js ブロックだけを残す。ほかの行を空行にして、エラーの行番号を元のファイルに合わせる。 */

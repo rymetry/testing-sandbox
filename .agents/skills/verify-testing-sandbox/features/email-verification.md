@@ -22,15 +22,21 @@
 
   ```js
   const heading = screen.getByRole('heading', 'Email verification', { level: 1 });
+  const unconfiguredNotice = screen.getByTestId('email-service-mode');
   await app.open('/practice/email');
   await expect(heading).toBeVisible();
   await app.open('/');
   await screen.getByRole('list', 'Pages').getByRole('link', /^Email verification/).click();
   await expect(heading).toBeVisible();
   await app.open('/');
-  await screen.getByRole('navigation', 'Components').getByRole('link', 'Email verification').click();
+  const [config] = await Promise.all([
+    browser.waitForResponse({ method: 'GET', url: '**/api/practice/email/config' }),
+    screen.getByRole('navigation', 'Components').getByRole('link', 'Email verification').click(),
+  ]);
+  expect(config.status).toBe(200);
+  expect(await config.json()).toEqual({ configured: true });
   await expect(heading).toBeVisible();
-  await expect(screen.getByTestId('email-service-mode')).toHaveCount(0);
+  await expect(unconfiguredNotice).toHaveCount(0);
   ```
 
 - **コードを送る。** 形式が誤った宛先は拒否され、正しい宛先には 6 桁のコードが実際に届く。画面にコードは出ない。
@@ -50,6 +56,7 @@
   expect(subject).toBe('Your verification code');
   expect(code).toMatch(/^\d{6}$/);
   await expect(screen.getByText(code, { exact: false })).toHaveCount(0);
+  await expect(unconfiguredNotice).toHaveCount(0);
   await shot('sent');
   ```
 
