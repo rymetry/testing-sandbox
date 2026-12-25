@@ -59,6 +59,7 @@
   await expect(bob.messages).toHaveText(['Alice: Hello from Alice']);
   await bob.chat.getByRole('textbox', 'Message').fill('Ready to review');
   await bob.chat.getByRole('button', 'Send message').click();
+  await expect(bob.messages).toHaveText(['Alice: Hello from Alice', 'Bob: Ready to review']);
   await expect(alice.messages).toHaveText(['Alice: Hello from Alice', 'Bob: Ready to review']);
   await shot('chat');
   ```
@@ -73,6 +74,7 @@
   await expect(screen.getByRole('alert')).toHaveText('Approver must be a different session');
   await expect(alice.approvalStatus).toHaveText('Pending approval from Alice');
   await bob.approval.getByRole('button', 'Approve request').click();
+  await expect(bob.approvalStatus).toHaveText('Approved by Bob');
   await expect(alice.approvalStatus).toHaveText('Approved by Bob');
   await shot('approved');
 

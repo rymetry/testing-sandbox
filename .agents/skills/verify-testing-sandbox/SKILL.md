@@ -18,9 +18,9 @@ node .agents/skills/verify-testing-sandbox/scripts/verify.mjs down <run>
 
 ## 起動（up）
 
-- 準備：`node_modules` が無ければ `npm ci`。Chromium が無いと言われたら `npx e2e-web install chromium`。
+- 準備：`node_modules` が無ければ `npm ci`。Chromium が無いと言われたら `E2E_TELEMETRY_DISABLED=1 npx e2e-web install chromium`。
 - `ready http://127.0.0.1:<port>` が出たら使える。Home が Chromium で描画され、`doctor` が通るまで待ってから出る。
-- `npm run dev` と同じ `vite.config.ts` で作業ツリーのソースを動かす。変えるのは、ポート（空きポート）、Worker の状態とキャッシュの保存先、メールの送信先（付属の受信サーバー）だけ。`.dev.vars` の値は Worker に渡さない。
+- `npm run dev` と同じ `vite.config.ts` で作業ツリーのソースを動かす。変えるのは、ポート（空きポート）、Worker の状態とキャッシュの保存先、メールの送信先（付属の受信サーバー）だけ。`.dev.vars` や `.env` 系の値は Worker に渡さない。
 - 利用者の `npm run dev`（3000 番）や別の `<run>` と同時に動かせる。自分が `up` したもの以外は操作しない。
 - `src/` と `worker/` の編集は起動したまま反映される。依存・`vite.config.ts`・`cloudflare.config.ts` を変えたとき、ブランチを切り替えたときは、`down` して新しい `<run>` で起動し直す。
 - ビルド済みの成果物は対象外。ビルドで変わる部分は `npm run test:e2e` で確かめる。

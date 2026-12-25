@@ -36,7 +36,7 @@ const mail = createHttpServer(async (request, response) => {
 });
 await new Promise((resolve) => mail.listen(0, '127.0.0.1', resolve));
 
-// EMAIL_API_URL を明示すると、vite.config.ts は .dev.vars の値を Worker に渡さない。手元の設定にある実在の宛先へ送らないためにも必ず渡す。
+// EMAIL_API_URL を明示すると、vite.config.ts は .dev.vars や .env 系の値を Worker に渡さない。手元の設定にある実在の宛先へ送らないためにも必ず渡す。
 process.env.EMAIL_API_URL = `http://127.0.0.1:${mail.address().port}/send`;
 process.env.DISABLE_WORKER_INSPECTOR = '1';
 
