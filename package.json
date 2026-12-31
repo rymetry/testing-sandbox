@@ -19,7 +19,7 @@
     "@cloudflare/vite-plugin": "2.2.3",
     "@cloudflare/workers-types": "5.20261217.1",
     "@e2e-dev/web": "0.17.2",
-    "@fontsource/ibm-plex-sans": "5.3.1",
+    "@fontsource/ibm-plex-sans": "6.0.1",
     "@mizchi/mutator": "0.5.10",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
